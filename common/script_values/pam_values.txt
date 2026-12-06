@@ -1965,6 +1965,10 @@ ecumenical_council_scaled_cost = {
 
 pam_cathedral_treadwheel_fascination_progress_value = 25
 
+pam_cathedral_province_size_baseline_tier_1 = 10
+pam_cathedral_province_size_baseline_tier_2 = 30
+pam_cathedral_province_size_baseline_tier_3 = 60
+
 @cathedral_tier_2_contribution_cost_mult = 1.5
 
 cathedral_tier_2_starting_cost_value = {
@@ -1988,7 +1992,7 @@ cathedral_construction_time_multiplier_value = {
 		limit = {
 			scope:province.county ?= {
 				any_county_province = {
-					has_building_or_higher = quarries_01
+					has_building_or_higher = stone_resource_building_1
 				}
 			}
 		}
@@ -2077,7 +2081,7 @@ cathedral_construction_time_multiplier_value = {
 	if = {
 		limit = {
 			culture = {
-				has_innovation = innovation_development_03
+				has_innovation = innovation_prosperity_03
 			}
 		}
 		add = -0.03
@@ -2213,6 +2217,24 @@ tenet_popularity_neutral_threshold = 0
 # An AI Head of Faith permits the tenet past this, ignoring Spiritual Fulfillment lists
 pam_tenet_popularity_ai_override_threshold = 2000
 
+# County counts at which a branched rite's core tenet needs a more extreme AI Pope to prohibit it
+pam_rite_tenet_protection_medium_counties_value = 10
+pam_rite_tenet_protection_large_counties_value = 40
+
+# Faith scope. Counties of the largest branched rite that holds scope:pam_protected_tenet, or 0.
+pam_largest_branched_rite_holding_tenet_counties_value = {
+	value = 0
+	ordered_faith_rite = {
+		limit = {
+			this != prev.main_rite
+			rite_has_tenet = scope:pam_protected_tenet
+		}
+		order_by = rite_counties
+		max = 1
+		add = rite_counties
+	}
+}
+
 miniscule_tenet_popularity_gain = { value = miniscule_tenet_popularity_value }
 minor_tenet_popularity_gain = { value = minor_tenet_popularity_value }
 medium_tenet_popularity_gain = { value = medium_tenet_popularity_value }
@@ -2223,6 +2245,14 @@ minor_tenet_popularity_loss = { add = minor_tenet_popularity_value multiply = -1
 medium_tenet_popularity_loss = { add = medium_tenet_popularity_value multiply = -1 }
 major_tenet_popularity_loss = { add = major_tenet_popularity_value multiply = -1 }
 massive_tenet_popularity_loss = { add = massive_tenet_popularity_value multiply = -1 }
+# Level a prohibited tenet is pulled down to. Not a delta: popularity above this is lowered to it.
+prohibited_tenet_popularity_ceiling = { add = massive_tenet_popularity_value multiply = -1 }
+
+# Faith scope. How far scope:tp_seed_tenet sits above the prohibited ceiling. Negative when it is above.
+pam_tenet_popularity_gap_to_prohibited_ceiling_value = {
+	value = prohibited_tenet_popularity_ceiling
+	subtract = "tenet_popularity(scope:tp_seed_tenet)"
+}
 
 # scope:tp_personal_tenet_changer = the character gaining or losing the personal tenet
 pam_personal_tenet_popularity_gain = {
@@ -2293,6 +2323,25 @@ pam_tenet_popularity_impact_value = {
 pam_tenet_unpopularity_impact_value = {
 	value = pam_tenet_popularity_impact_value
 	multiply = -1
+}
+# Tenet scope, from the event character. Permit weight for a council debate topic.
+# While root's main rite prohibits this tenet, the weight stays at least 1 so a zero-weight Core option cannot re-enter the even draw.
+# root.faith.main_rite is one scope change, so prev is still this tenet
+pam_ec_permit_option_ai_weight_value = {
+	value = 10
+	add = pam_tenet_popularity_impact_value
+	add = pam_christian_vice_restraint_value
+	if = {
+		limit = {
+			root.faith.main_rite = {
+				has_tenet_status = {
+					tenet = prev
+					status = prohibited
+				}
+			}
+		}
+		min = 1
+	}
 }
 # The council holds back the same vice and abomination tenets the AI declines elsewhere. Evaluated on the tenet
 pam_christian_vice_restraint_value = {
@@ -2531,6 +2580,7 @@ clerical_appointment_score_max_value = {
 	if = {
 		limit = {
 			exists = scope:target
+			scope:target = { has_title_law_flag = appointment_type_succession }
 			exists = scope:target.current_heir
 			exists = scope:secondary_recipient
 		}
@@ -2643,7 +2693,8 @@ gain_personal_tenet_sf_change = {
 #	root: character changing tenets
 #	tenet: the personal tenet being removed
 lose_personal_tenet_sf_change = {
-	value = 0
+	value = gain_personal_tenet_sf_change
+	multiply = -1
 }
 
 # General but used by Ecumenical council
@@ -2725,6 +2776,41 @@ activity_tenet_pick_score = {
 		}
 		multiply = 0.25
 	}
+	# Debate topic 2 prohibits, so it never debates an intrinsic tenet and seeks out a permitted anathema
+	faith = { save_temporary_scope_as = ec_pick_faith }
+	if = {
+		limit = {
+			scope:index ?= 2
+			scope:tenet = { tenet_is_intrinsic_to_faith_trigger = { FAITH = scope:ec_pick_faith } }
+		}
+		add = -100000
+	}
+	else_if = {
+		limit = {
+			scope:index ?= 2
+			faith.main_rite = {
+				has_tenet_status = {
+					tenet = scope:tenet
+					status = permitted
+				}
+			}
+			scope:tenet = { tenet_is_anathema_to_faith_trigger = { FAITH = scope:ec_pick_faith } }
+		}
+		add = 1000
+	}
+	else_if = {
+		limit = {
+			NOT = { scope:index ?= 2 }
+			faith.main_rite = {
+				has_tenet_status = {
+					tenet = scope:tenet
+					status = prohibited
+				}
+			}
+			scope:tenet = { tenet_is_intrinsic_to_faith_trigger = { FAITH = scope:ec_pick_faith } }
+		}
+		add = 1000
+	}
 	# Debate topic 1: favor high-popularity tenets; debate 2: favor low-popularity tenets.
 	if = {
 		limit = {
@@ -2755,6 +2841,8 @@ activity_tenet_pick_score = {
 		add = scope:tenet.pam_christian_vice_restraint_value
 	}
 }
+
+# Costs of the Ecumenical Council sway options
 
 # How big the debated change is, from 0 (minor) to 3 (radical)
 # Tenets by how far their standing moves, doctrines by the divergence the change adds; one tier more for what Christians hold an abomination
@@ -3651,6 +3739,54 @@ ecumenical_council_doctrine_attendee_support_value = {
 			min = -30
 			max = 30
 		}
+	}
+}
+
+# Support of the attendee in scope for the proposal of the current debate; reads scope:activity
+ecumenical_council_current_proposal_attendee_support_value = {
+	value = 0
+	if = {
+		limit = {
+			scope:activity = { has_current_phase = ecumenical_council_phase_first_debate }
+		}
+		scope:activity.activity_tenet:1 = {
+			save_temporary_scope_as = tenet
+		}
+		add = ecumenical_council_attendee_support_value
+	}
+	else_if = {
+		limit = {
+			scope:activity = { has_current_phase = ecumenical_council_phase_second_debate }
+		}
+		scope:activity.activity_tenet:2 = {
+			save_temporary_scope_as = tenet
+		}
+		add = ecumenical_council_attendee_support_value
+	}
+	else = {
+		if = {
+			limit = { exists = scope:activity.var:third_debate_proposal }
+			scope:activity.var:third_debate_proposal = {
+				save_temporary_scope_as = doctrine
+			}
+		}
+		add = ecumenical_council_doctrine_attendee_support_value
+	}
+}
+
+# Innovator threshold for the proposal of the current debate; reads scope:activity
+ecumenical_council_current_proposal_innovator_threshold_value = {
+	value = ecumenical_council_doctrine_innovator_threshold_value
+	if = {
+		limit = {
+			scope:activity = {
+				OR = {
+					has_current_phase = ecumenical_council_phase_first_debate
+					has_current_phase = ecumenical_council_phase_second_debate
+				}
+			}
+		}
+		value = ecumenical_council_innovator_threshold_value
 	}
 }
 
@@ -6183,9 +6319,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_polygamy = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_concubines = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monogamy = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6199,9 +6335,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_monogamy = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_concubines = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_polygamy = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6215,9 +6351,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_monogamy = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_polygamy = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_concubines = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6231,9 +6367,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_divorce_approval = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_divorce_allowed = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_divorce_disallowed = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6247,9 +6383,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_divorce_disallowed = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_divorce_allowed = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_divorce_approval = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6263,9 +6399,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_divorce_disallowed = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_divorce_approval = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_divorce_allowed = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6279,9 +6415,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_bastardry_legitimization = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_bastardry_all = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_bastardry_none = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6295,9 +6431,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_bastardry_none = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_bastardry_all = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_bastardry_legitimization = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6311,9 +6447,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_bastardry_none = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_bastardry_legitimization = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_bastardry_all = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6327,9 +6463,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_homosexuality_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_homosexuality_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_homosexuality_crime = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6343,9 +6479,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_homosexuality_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_homosexuality_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_homosexuality_shunned = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6359,9 +6495,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_homosexuality_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_homosexuality_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_homosexuality_accepted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6375,11 +6511,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_deviancy_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_virtuous = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_crime = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6393,11 +6529,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_deviancy_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_virtuous = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_shunned = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6411,11 +6547,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_deviancy_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_virtuous = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_accepted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6429,11 +6565,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_deviancy_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_deviancy_virtuous = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6447,9 +6583,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_adultery_men_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_men_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_men_crime = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6463,9 +6599,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_adultery_men_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_men_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_men_shunned = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6479,9 +6615,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_adultery_men_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_men_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_men_accepted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6495,9 +6631,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_adultery_women_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_women_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_women_crime = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6511,9 +6647,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_adultery_women_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_women_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_women_shunned = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6527,9 +6663,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_adultery_women_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_women_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_adultery_women_accepted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6543,13 +6679,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_kinslaying_extended_family_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_close_kin_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_any_dynasty_member_crime = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6563,13 +6699,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_kinslaying_any_dynasty_member_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_close_kin_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_extended_family_crime = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6583,13 +6719,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_kinslaying_any_dynasty_member_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_extended_family_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_close_kin_crime = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6603,13 +6739,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_kinslaying_any_dynasty_member_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_extended_family_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_close_kin_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_shunned = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6623,13 +6759,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_kinslaying_any_dynasty_member_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_extended_family_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_close_kin_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_kinslaying_accepted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6643,11 +6779,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_witchcraft_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_virtuous = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_crime = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6661,11 +6797,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_witchcraft_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_virtuous = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_shunned = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6679,11 +6815,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_witchcraft_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_virtuous = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_accepted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6697,11 +6833,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_witchcraft_crime = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_shunned = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_witchcraft_virtuous = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6715,9 +6851,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_gender_equal = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_gender_female_dominated = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_gender_male_dominated = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6731,9 +6867,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_gender_male_dominated = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_gender_female_dominated = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_gender_equal = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6747,9 +6883,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_gender_male_dominated = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_gender_equal = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_gender_female_dominated = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6763,13 +6899,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_consanguinity_restricted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_cousins = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_aunt_nephew_and_uncle_niece = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_unrestricted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_dynastic = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6783,13 +6919,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_consanguinity_dynastic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_cousins = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_aunt_nephew_and_uncle_niece = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_unrestricted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_restricted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6803,13 +6939,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_consanguinity_dynastic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_restricted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_aunt_nephew_and_uncle_niece = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_unrestricted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_cousins = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6823,13 +6959,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_consanguinity_dynastic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_restricted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_cousins = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_unrestricted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_aunt_nephew_and_uncle_niece = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6843,13 +6979,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_consanguinity_dynastic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_restricted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_cousins = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_aunt_nephew_and_uncle_niece = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_consanguinity_unrestricted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6863,9 +6999,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_pluralism_righteous = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pluralism_pluralistic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pluralism_fundamentalist = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6879,9 +7015,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_pluralism_fundamentalist = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pluralism_pluralistic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pluralism_righteous = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6895,9 +7031,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_pluralism_fundamentalist = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pluralism_righteous = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pluralism_pluralistic = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6912,7 +7048,7 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_theocracy_temporal = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_theocracy_lay_clergy = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6926,9 +7062,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_spiritual_head = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_temporal_head = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_no_head = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6942,9 +7078,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_no_head = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_temporal_head = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_spiritual_head = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6958,9 +7094,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_no_head = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_spiritual_head = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_temporal_head = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6974,9 +7110,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_function_alms_and_pacification = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_function_recruitment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_function_taxation = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -6990,9 +7126,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_function_taxation = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_function_recruitment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_function_alms_and_pacification = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7006,9 +7142,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_function_taxation = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_function_alms_and_pacification = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_function_recruitment = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7022,9 +7158,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_gender_female_only = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_gender_either = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_gender_male_only = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7038,9 +7174,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_gender_male_only = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_gender_either = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_gender_female_only = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7054,9 +7190,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_gender_male_only = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_gender_female_only = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_gender_either = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7070,7 +7206,7 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_marriage_disallowed = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_marriage_allowed = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7084,7 +7220,7 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_marriage_allowed = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_marriage_disallowed = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7098,11 +7234,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_succession_spiritual_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_temporal_fixed_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_spiritual_fixed_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_temporal_appointment = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7116,11 +7252,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_succession_temporal_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_temporal_fixed_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_spiritual_fixed_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_spiritual_appointment = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7134,11 +7270,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_succession_temporal_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_spiritual_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_spiritual_fixed_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_temporal_fixed_appointment = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7152,11 +7288,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_clerical_succession_temporal_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_spiritual_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_temporal_fixed_appointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_clerical_succession_spiritual_fixed_appointment = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7171,13 +7307,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_pilgrimage_encouraged = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_local_rites = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory_hajj = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_forbidden = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7191,13 +7327,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_pilgrimage_forbidden = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_local_rites = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory_hajj = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_encouraged = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7211,13 +7347,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_pilgrimage_forbidden = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_encouraged = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory_hajj = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_local_rites = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7231,13 +7367,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_pilgrimage_forbidden = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_encouraged = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_local_rites = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory_hajj = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7251,13 +7387,13 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_pilgrimage_forbidden = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_encouraged = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_local_rites = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_pilgrimage_mandatory_hajj = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7271,15 +7407,15 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_funeral_bewailment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_cremation = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_sky_burial = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_mummification = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_family_rites = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_stoic = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7293,15 +7429,15 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_funeral_stoic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_cremation = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_sky_burial = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_mummification = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_family_rites = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_bewailment = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7315,15 +7451,15 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_funeral_stoic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_bewailment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_sky_burial = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_mummification = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_family_rites = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_cremation = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7337,15 +7473,15 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_funeral_stoic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_bewailment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_cremation = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_mummification = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_family_rites = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_sky_burial = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7359,15 +7495,15 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_funeral_stoic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_bewailment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_cremation = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_sky_burial = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_family_rites = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_mummification = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7381,15 +7517,15 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_funeral_stoic = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_bewailment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_cremation = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_sky_burial = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_funeral_mummification = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_family_rites = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7403,9 +7539,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_anointment_permitted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_imperial_anointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_no_anointment = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7419,9 +7555,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_no_anointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_imperial_anointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_anointment_permitted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7435,9 +7571,9 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_no_anointment = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_anointment_permitted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_imperial_anointment = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7451,7 +7587,7 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_polytheist = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monotheist = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7465,7 +7601,7 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_monotheist = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_polytheist = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7479,11 +7615,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_monasticism_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_absent = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_forbidden = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_encouraged = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7497,11 +7633,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_monasticism_encouraged = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_absent = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_forbidden = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_accepted = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7515,11 +7651,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_monasticism_encouraged = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_forbidden = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_absent = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7533,11 +7669,11 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_monasticism_encouraged = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_accepted = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_absent = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_monasticism_forbidden = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7551,7 +7687,7 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_sacraments_absent = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_sacraments_central = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -7565,7 +7701,7 @@ activity_doctrine_pick_score = {
 		add = {
 			value = 0
 			doctrine:doctrine_sacraments_central = { save_temporary_scope_as = ec_desire_target }
-			add = ecumenical_council_doctrine_desire_core_value
+			add = ecumenical_council_doctrine_pick_step_desire_value
 			doctrine:doctrine_sacraments_absent = { save_temporary_scope_as = ec_desire_target }
 			subtract = ecumenical_council_doctrine_desire_core_value
 		}
@@ -8938,24 +9074,24 @@ clergy_land_refusal_large_piety_value = {
 				limit = {
 					has_realm_law = church_authority_1
 				}
+				multiply = 1.25
 			}
-			multiply = 1.25
 		}
 		scope:secondary_recipient = {
 			if = {
 				limit = {
 					has_realm_law = church_authority_2
 				}
+				multiply = 1.5
 			}
-			multiply = 1.5
 		}
 		scope:secondary_recipient = {
 			if = {
 				limit = {
 					has_realm_law = church_authority_3
 				}
+				multiply = 2
 			}
-			multiply = 2
 		}
 	}
 }
@@ -8970,24 +9106,24 @@ clergy_land_refusal_large_legitimacy_value = {
 				limit = {
 					has_realm_law = church_authority_1
 				}
+				multiply = 1.25
 			}
-			multiply = 1.25
 		}
 		scope:secondary_recipient = {
 			if = {
 				limit = {
 					has_realm_law = church_authority_2
 				}
+				multiply = 1.5
 			}
-			multiply = 1.5
 		}
 		scope:secondary_recipient = {
 			if = {
 				limit = {
 					has_realm_law = church_authority_3
 				}
+				multiply = 2
 			}
-			multiply = 2
 		}
 	}
 }
@@ -9002,24 +9138,24 @@ clergy_land_refusal_large_prestige_value = {
 				limit = {
 					has_realm_law = church_authority_1
 				}
+				multiply = 1.25
 			}
-			multiply = 1.25
 		}
 		scope:secondary_recipient = {
 			if = {
 				limit = {
 					has_realm_law = church_authority_2
 				}
+				multiply = 1.5
 			}
-			multiply = 1.5
 		}
 		scope:secondary_recipient = {
 			if = {
 				limit = {
 					has_realm_law = church_authority_3
 				}
+				multiply = 2
 			}
-			multiply = 2
 		}
 	}
 }
@@ -9227,34 +9363,6 @@ pam_ecumenical_council_rite_champion_sort_value = {
 			is_in_guest_subset = { name = clergy }
 		}
 		add = 10 # Clears any title tier
-	}
-}
-
-### Ecclesiastical domicile building AI values
-ecclesiastical_domicile_building_ai_modifier_value = {
-	if = {
-		limit = { # Some characters should want to build in their domicile before they construct buildings in holdings
-			scope:owner = {
-				OR = {
-					has_trait = arbitrary
-					has_trait = gluttonous
-					has_trait = greedy
-				}
-			}
-		}
-		add = 10
-	}
-	if = { # Character's loyal to the realm should very slightly favor constructing buildings in holdings first
-		limit = {
-			scope:owner = {
-				has_trait = loyal
-				OR = {
-					has_trait = diligent
-					has_trait = just
-				}
-			}
-		}
-		add = -1 # This will generally (though not guaranteed) make the AI build domicile buildings one tier later than normal
 	}
 }
 
@@ -9616,6 +9724,18 @@ de_jure_counties_held_by_recipient_value = {
 	}
 }
 
+de_jure_counties_held_by_secondary_recipient_value = {
+	value = 0
+	every_de_jure_county = {
+		limit = {
+			holder ?= {
+				target_is_same_character_or_above = scope:secondary_recipient
+			}
+		}
+		add = 1
+	}
+}
+
 kingdom_of_heaven_lower_vassals_gained_value = {
 	value = 0
 	every_in_list = {
@@ -9659,6 +9779,7 @@ take_vows_dynasty_prestige_cost_value = {
 	if = {
 		limit = {
 			scope:demand = yes
+			scope:puppet_or_actor = { is_dynast = yes } # Only the dynast can spend Renown, everyone else pays take_vows_prestige_cost_value
 			scope:recipient = {
 				NOT = {
 					has_trait = bastard
@@ -9696,6 +9817,56 @@ take_vows_dynasty_prestige_cost_value = {
 							is_known_by = scope:puppet_or_actor
 						}
 						has_trait = bastard
+					}
+				}
+			}
+			multiply = 0
+		}
+	}
+}
+
+take_vows_prestige_cost_value = {
+	add = 0
+	if = {
+		limit = {
+			scope:demand = yes
+			scope:puppet_or_actor = { is_dynast = no }
+			scope:recipient = {
+				NOT = {
+					has_trait = bastard
+				}
+			}
+		}
+		add = miniscule_prestige_value
+
+		if = {
+			limit = {
+				scope:recipient = {
+					is_landed_or_landless_administrative_or_theocratic = yes
+				}
+			}
+			add = minor_prestige_value
+		}
+		if = {
+			limit = {
+				scope:recipient = {
+					is_landed_or_landless_administrative_or_theocratic = no
+					any_heir_title = {
+						exists = holder
+					}
+				}
+			}
+			add = miniscule_prestige_value
+		}
+		if = {
+			limit = {
+				scope:recipient = {
+					OR = {
+						has_trait = disputed_heritage
+						any_secret = {
+							type = secret_disputed_heritage
+							is_known_by = scope:puppet_or_actor
+						}
 					}
 				}
 			}
@@ -9888,10 +10059,10 @@ pam_ecclesiastic_incite_holy_war_inspire_realm_value = {
 	value = medium_piety_value
 	if = {
 		limit = {
-			exists = scope:secondary_recipient
+			exists = scope:recipient
 		}
 		multiply = {
-			value = scope:secondary_recipient.highest_held_title_tier
+			value = scope:recipient.highest_held_title_tier
 			subtract = 1
 			multiply = 2
 		}
@@ -9910,6 +10081,50 @@ pam_ecclesiastic_incite_claim_war_cost_value = {
 			multiply = 2
 		}
 	}
+}
+
+pam_ecclesiastic_incite_war_cost_multiplier_value = {
+	value = 1
+	if = {
+		limit = {
+			scope:puppet_or_actor ?= {
+				domicile ?= { has_domicile_parameter = estate_cheaper_incite_war_1 }
+			}
+		}
+		multiply = ecclesiastical_domicile_cheaper_incite_war_mult_1
+	}
+	if = {
+		limit = {
+			scope:puppet_or_actor ?= {
+				domicile ?= { has_domicile_parameter = estate_cheaper_incite_war_2 }
+			}
+		}
+		multiply = ecclesiastical_domicile_cheaper_incite_war_mult_2
+	}
+	if = {
+		limit = {
+			scope:puppet_or_actor ?= {
+				domicile ?= { has_domicile_parameter = estate_cheaper_incite_war_3 }
+			}
+		}
+		multiply = ecclesiastical_domicile_cheaper_incite_war_mult_3
+	}
+	if = {
+		limit = {
+			scope:puppet_or_actor ?= { has_perk = chivalric_dominance_perk }
+		}
+		multiply = 0.75
+	}
+}
+
+pam_ecclesiastic_incite_holy_war_discounted_cost_value = {
+	value = pam_ecclesiastic_incite_holy_war_cost_value
+	multiply = pam_ecclesiastic_incite_war_cost_multiplier_value
+}
+
+pam_ecclesiastic_incite_claim_war_discounted_cost_value = {
+	value = pam_ecclesiastic_incite_claim_war_cost_value
+	multiply = pam_ecclesiastic_incite_war_cost_multiplier_value
 }
 
 pam_request_white_peace_cost_value = {
