@@ -10,6 +10,15 @@ on_death = {
 
 		add_character_flag = { flag = about_to_die_but_not_dead_yet_flag } # Used in perk calc
 
+		merchant_inspector_clear_specialized_market_effect = yes
+
+		burgher_clear_sponsor_links_effect = yes
+
+		if = {
+			limit = { has_character_flag = natural_primitivism_promoted_naturism_active }
+			natural_primitivism_dissolve_court_naturism_effect = yes
+		}
+
 		# Legend inheritance
 		if = {
 			limit = {
@@ -81,7 +90,7 @@ on_death = {
 				is_ruler = yes
 				top_liege != this
 				has_variable = {
-					name = vassal_directive_improve_development
+					name = vassal_directive_improve_prosperity
 					name = vassal_directive_train_commanders
 					name = vassal_directive_build_maa
 					name = vassal_directive_convert_faith
@@ -93,7 +102,7 @@ on_death = {
 				}
 				primary_heir ?= {
 					has_none_of_variables = {
-						name = vassal_directive_improve_development
+						name = vassal_directive_improve_prosperity
 						name = vassal_directive_train_commanders
 						name = vassal_directive_build_maa
 						name = vassal_directive_convert_faith
@@ -107,9 +116,9 @@ on_death = {
 			}
 			if = {
 				limit = {
-					has_variable = vassal_directive_improve_development
+					has_variable = vassal_directive_improve_prosperity
 				}
-				primary_heir ?= { set_variable = vassal_directive_improve_development }
+				primary_heir ?= { set_variable = vassal_directive_improve_prosperity }
 			}
 			else_if = {
 				limit = {
@@ -195,6 +204,12 @@ on_death = {
 						famed_parent = scope:famous_parent
 					}
 				}
+				scope:new_memory = {
+					set_variable = {
+						name = parent_fame_lvl
+						value = scope:famous_parent.prestige_level
+					}
+				}
 				trigger_event = {
 					id = bp2_yearly.4010
 					days = 5
@@ -234,6 +249,12 @@ on_death = {
 					type = pious_parent_became_very_pious
 					participants = {
 						pious_parent = scope:pious_parent
+					}
+				}
+				scope:new_memory = {
+					set_variable = {
+						name = parent_piety_lvl
+						value = scope:pious_parent.piety_level
 					}
 				}
 				trigger_event = {
@@ -302,17 +323,96 @@ on_death = {
 					}
 				}
 			}
-			
-			# Warcraft
-		}
-
-		if = {
-			limit = {
-				exists = player_heir
-			}
+			# Warcraft - removed: Hungarian migration (real-world decision, not in GoA)
 			trigger_event = {
 				id = fp3_yearly.2030
 				days = 16
+			}
+		}
+
+		# Dead character has debtors who their heir should inherit (make them have a money claim)
+		if = {
+			limit = {
+				any_in_list = { variable = owes_me_money }
+			}
+			save_scope_as = dead_lender
+			if = { # Reversed form of story_cycle_loan on_owner_death, but for the lender
+				limit = { primary_heir ?= { is_alive = yes } }
+				primary_heir = { save_scope_as = new_lender }
+				every_in_list = {
+					variable = owes_me_money
+					save_scope_as = debtor
+					every_owned_story = {
+						limit = {
+							story_type = story_cycle_loan
+							var:lender = scope:dead_lender
+							NOR = {
+								story_owner = scope:new_lender
+								var:lender = { is_player_heir_of = scope:new_lender }
+							}
+						}
+						save_scope_as = inherited_loan
+						scope:new_lender = {
+							send_interface_toast = {
+								type = event_toast_effect_neutral
+								title = ho_debt_inherited_title
+								left_icon = scope:debtor
+								right_icon = scope:dead_lender
+								custom_description = {
+									text = ho_debt_inherited_lender_tt
+									subject = scope:debtor
+									object = scope:dead_lender
+									value = scope:inherited_loan.var:amount_owed
+								}
+							}
+						}
+						scope:debtor = {
+							send_interface_toast = {
+								type = event_toast_effect_neutral
+								title = ho_debt_inherited_title
+								left_icon = scope:new_lender
+								right_icon = scope:dead_lender
+								custom_description = {
+									text = ho_debt_inherited_debtor_tt
+									subject = scope:new_lender
+									object = scope:dead_lender
+									value = scope:inherited_loan.var:amount_owed
+								}
+								transfer_loan_effect = {
+									OLD_LOAN = scope:inherited_loan
+									NEW_LENDER = scope:new_lender
+									NEW_DEBTOR = scope:debtor
+								}
+							}
+						}
+					}
+				}
+			}
+			else = { # Wipe loans if you have no heir
+				every_in_list = {
+					variable = owes_me_money
+					every_owned_story = {
+						limit = {
+							story_type = story_cycle_loan
+							var:lender = scope:dead_lender
+						}
+						save_scope_as = wiped_loan
+						story_owner = {
+							send_interface_toast = {
+								type = event_toast_effect_neutral
+								title = ho_debt_wiped_title
+								right_icon = scope:dead_lender
+								custom_description = {
+									text = ho_debt_wiped_debtor_tt
+									subject = this
+									object = scope:dead_lender
+									value = scope:wiped_loan.var:amount_owed
+								}
+								scope:wiped_loan = { end_loan_story_effect = yes }
+							}
+						}
+					}
+				}
 			}
 		}
 
@@ -340,6 +440,7 @@ on_death = {
 				}
 			}
 		}
+
 		# Warcraft
 		if = {
 			limit = { has_global_variable = custom_leader global_var:custom_leader = root has_variable = this_union }
@@ -358,18 +459,17 @@ on_death = {
 			}
 		}
 
-		# Warcraft
-		# if = {
-			# limit = {
-				# exists = global_var:mongol_empire_was_broken_up
-				# exists = global_var:handed_out_mongolia_in_mongol_succession # If Mongolia wasn't properly granted, something has gone wrong, and the primary_heir should receive the Mongol Empire as expected
-				# any_held_title = {
-					# this = title:e_mongol_empire
-				# }
-			# }
-			# destroy_title = title:e_mongol_empire
-		# }
+		# Warcraft - removed: e_mongol_empire (not in GoA)
+		#if = {
+			#limit = {
+				#exists = global_var:mongol_empire_was_broken_up
+				#exists = global_var:handed_out_mongolia_in_mongol_succession # If Mongolia wasn't properly granted, something has gone wrong, and the primary_heir should receive the Mongol Empire as expected
+				#has_title = title:e_mongol_empire
+			#}
+			#destroy_title = title:e_mongol_empire
+		#}
 
+		# Warcraft - removed: Ludwig the Younger / Karlmann / Salzburg historical succession (real-world characters and titles)
 
 		# Diarchies
 		## Handle regency loyalties.
@@ -495,6 +595,12 @@ on_death = {
 			limit = { # You have promised someone else in a grand marriage
 				has_variable = promised_grand_wedding_marriage_countdown
 				var:promised_grand_wedding_marriage_countdown != this
+				NOT = {
+					involved_activity ?= {
+						has_activity_type = activity_wedding
+						activity_host = root
+					}
+				}
 			}
 			if = { # Find a player heir or primary heir that hasn't ALSO promised a grand wedding
 				limit = {
@@ -509,7 +615,7 @@ on_death = {
 				primary_heir = { save_scope_as = new_wedding_host }
 			}
 			if = { # If such an heir exists, copy all involved scopes, clean up, and recreate the promise on all relevant characters
-				limit = { 
+				limit = {
 					exists = scope:new_wedding_host
 					has_variable = promised_grand_wedding_to
 				}
@@ -600,9 +706,9 @@ on_death = {
 		# Send relevant event to player heir
 		if = {
 			limit = {
-				exists = player_heir
 				exists = involved_activity
 				is_travelling = yes
+				exists = player_heir
 				# Tour has their own death invalidation event
 				trigger_if = {
 					limit = {
@@ -676,8 +782,7 @@ on_death = {
 
 		# Event Setup
 		## FP1: Rumoured Draugr - fp1_yearly.0051
-		# Warcraft
-
+		# Warcraft - removed: FP1 rumoured draugr setup
 		## EP1: Might later be rumored to haunt the location in a court event
 		if = {
 			limit = {
@@ -761,9 +866,7 @@ on_death = {
 			}
 		}
 
-		# Warcraft
-		# Remove Struggle Catalysts.
-		## Caliphal deaths.
+		# Warcraft - removed: struggle catalysts and caliphal (d_sunni / persian_struggle) deaths, GoA has no struggles
 
 		every_close_family_member = {
 			create_character_memory = {
@@ -874,7 +977,10 @@ on_death = {
 
 		# Court position boon invalidation
 		if = {
-			limit = { exists = var:booner_target }
+			limit = {
+				exists = var:booner_target
+				exists = employer
+			}
 			employed_booner_invalidation_effect = { EMPLOYEE = root LIEGE = root.employer }
 		}
 		# Cleanup booner focus on dead courtiers
@@ -905,7 +1011,7 @@ on_death = {
 					left_icon = scope:ward
 					right_icon = scope:ward_liege
 					show_as_tooltip = {
-						scope:ward = { override_death_effect = { death_reason = death_fight } }
+						scope:ward = { override_death_effect = { death_reason = death_fight } } # Warcraft
 					}
 				}
 			}
@@ -917,7 +1023,7 @@ on_death = {
 					left_icon = scope:ward
 					right_icon = scope:guardian
 					show_as_tooltip = {
-						scope:ward = { override_death_effect = { death_reason = death_fight } }
+						scope:ward = { override_death_effect = { death_reason = death_fight } } # Warcraft
 					}
 				}
 			}
@@ -934,7 +1040,7 @@ on_death = {
 						left_icon = scope:ward
 						right_icon = scope:guardian
 						show_as_tooltip = {
-							scope:ward = { override_death_effect = { death_reason = death_fight } }
+							scope:ward = { override_death_effect = { death_reason = death_fight } } # Warcraft
 						}
 					}
 				}
@@ -958,7 +1064,7 @@ on_death = {
 					title = guardian_invalidated_during_travel_title
 					left_icon = scope:guardian
 					show_as_tooltip = {
-						scope:guardian = { override_death_effect = { death_reason = death_fight } }
+						scope:guardian = { override_death_effect = { death_reason = death_fight } } # Warcraft
 					}
 				}
 			}
@@ -974,7 +1080,7 @@ on_death = {
 						left_icon = scope:guardian
 						right_icon = scope:ward
 						show_as_tooltip = {
-							scope:guardian = { override_death_effect = { death_reason = death_fight } }
+							scope:guardian = { override_death_effect = { death_reason = death_fight } } # Warcraft
 						}
 					}
 				}
@@ -991,7 +1097,7 @@ on_death = {
 						left_icon = scope:guardian
 						right_icon = scope:ward
 						show_as_tooltip = {
-							scope:guardian = { override_death_effect = { death_reason = death_fight } }
+							scope:guardian = { override_death_effect = { death_reason = death_fight } } # Warcraft
 						}
 					}
 				}
@@ -1013,7 +1119,7 @@ on_death = {
 					right_icon = scope:hostage.var:hostage_travelling_to_warden
 					show_as_tooltip = {
 						scope:hostage = {
-							override_death_effect = { death_reason = death_fight }
+							override_death_effect = { death_reason = death_fight } # Warcraft
 						}
 					}
 				}
@@ -1027,7 +1133,7 @@ on_death = {
 					right_icon = scope:hostage.liege
 					show_as_tooltip = {
 						scope:hostage = {
-							override_death_effect = { death_reason = death_fight }
+							override_death_effect = { death_reason = death_fight } # Warcraft
 						}
 					}
 				}
@@ -1234,58 +1340,59 @@ on_death = {
 		# EP3 - Adventurer support invalidation
 		ep3_laamp_supporter_invalidated_effect = yes
 
-		# EP3 - Varangian Palace Pillaging
-		# if = {
-		# 	limit = {
-		# 		OR = {
-		# 			number_maa_regiments_of_type = {
-		# 				type = varangian_guards
-		# 				value >= 1
-		# 			}
-		# 			number_title_maa_regiments_of_type = {
-		# 				type = varangian_guards
-		# 				value >= 1
-		# 			}
-		# 			AND = {
-		# 				any_court_position_holder = {
-		# 					type = akolouthos_court_position
-		# 					ep3_varangian_trigger = yes
-		# 				}
-		# 			}
-		# 		}
-		# 		primary_title = title:e_byzantium
-		# 	}
-		# 	save_scope_as = dead_emperor
-		# 	if = {
-		# 		limit = {
-		# 			number_maa_soldiers_of_type = {
-		# 				type = varangian_guards
-		# 				value > 0
-		# 				value <= 100
-		# 			}
-		# 		}
-		# 		primary_heir = {
-		# 			set_variable = {
-		# 				name = varangian_regiments
-		# 				value = 1
-		# 			}
-		# 		}
-		# 	}
-		# 	else_if = {
-		# 		limit = {
-		# 			number_maa_soldiers_of_type = {
-		# 				type = varangian_guards
-		# 				value > 100
-		# 				value <= 200
-		# 			}
-		# 		}
-		# 		primary_heir = {
-		# 			set_variable = {
-		# 				name = varangian_regiments
-		# 				value = 2
-		# 			}
-		# 		}
-		# 	}
+		# Warcraft - removed: e_byzantium Varangian guard inheritance
+		## EP3 - Varangian Palace Pillaging
+		#if = {
+			#limit = {
+				#primary_title = title:e_byzantium
+				#OR = {
+					#"number_maa_regiments_of_type(varangian_guards)" >= 1
+					#number_title_maa_regiments_of_type = {
+						#target = varangian_guards
+						#value >= 1
+					#}
+					#any_court_position_holder = {
+						#type = akolouthos_court_position
+						#ep3_varangian_trigger = yes
+					#}
+				#}
+			#}
+			#save_scope_as = dead_emperor
+			## One regiment per hundred Varangian soldiers, rounded up and capped at 10.
+			## Must be computed here rather than in the heir's scope, as the soldier count belongs to the dead emperor.
+			#if = {
+				#limit = {
+					#number_maa_soldiers_of_type = {
+						#target = varangian_guards
+						#value >= 1
+					#}
+				#}
+				#save_temporary_scope_value_as = {
+					#name = varangian_regiment_count
+					#value = {
+						#value = "number_maa_soldiers_of_type(varangian_guards)"
+						#divide = 100
+						#ceiling = yes
+						#max = 10
+					#}
+				#}
+			#}
+			#else = { # Varangians only by court position, which counts as a full complement
+				#save_temporary_scope_value_as = {
+					#name = varangian_regiment_count
+					#value = 10
+				#}
+			#}
+			#primary_heir = {
+				#set_variable = {
+					#name = varangian_regiments
+					#value = scope:varangian_regiment_count
+				#}
+				#trigger_event = {
+					#id = ep3_emperor_yearly.3000
+					#days = { 10 20 }
+				#}
+			#}
 		#}
 
 		# EP3 - Grand Ambitions Story Cycle
@@ -1305,49 +1412,50 @@ on_death = {
 			scheme_owner = { trigger_event = grand_ambitions.0500 }
 		}
 
-		# # EP3, Hasan story cycle stuff
-		# if = {
-		# 	limit = {
-		# 		root = character:3096
-		# 	}
-		# 	save_scope_as = ismaili_caliph
-		# 	character:41702 ?= {
-		# 		trigger_event = {
-		# 			id = hasan_sabbah.1030
-		# 			days = 1
-		# 		}
-		# 	}
-		# }
-		# if = {
-		# 	limit = {
-		# 		character:41702 ?= {
-		# 			any_owned_story = {
-		# 				type = story_hasan
-		# 				var:ultimate_foe ?= root
-		# 			}
-		# 		}
-		# 	}
-		# 	character:41702 = {
-		# 		random_owned_story = {
-		# 			type = story_hasan
-		# 			if = {
-		# 				limit = {
-		# 					scope:killer = character:41702
-		# 				}
-		# 				hasan_sabbah_end_war = {
-		# 					HASAN = character:41702
-		# 					SELJUK = root
-		# 				}
-		# 			}
-		# 			else = {
-		# 				set_variable = {
-		# 					name = ultimate_foe
-		# 					value = root.player_heir
-		# 				}
-		# 			}
-		# 		}
-		# 	}
-		# }
+		# Warcraft - removed: Hasan-i Sabbah story (real-world characters)
+		## EP3, Hasan story cycle stuff
+		#if = {
+			#limit = {
+				#root = character:3096
+			#}
+			#save_scope_as = ismaili_caliph
+			#character:41702 ?= {
+				#trigger_event = {
+					#id = hasan_sabbah.1030
+					#days = 1
+				#}
+			#}
+		#}
+		#if = {
+			#limit = {
+				#character:41702 ?= {
+					#any_owned_story = {
+						#type = story_hasan
+						#var:ultimate_foe ?= root
+					#}
+				#}
+			#}
+			#character:41702 = {
+				#random_owned_story = {
+					#type = story_hasan
+					#if = {
+						#limit = {
+							#scope:killer ?= character:41702
+						#}
+						#hasan_sabbah_end_war = {
+							#HASAN = character:41702
+							#SELJUK = root
+						#}
+					#}
+					#else = {
+						#set_variable = {
+							#name = ultimate_foe
+							#value = root.player_heir
+						#}
+					#}
+				#}
+			#}
+		#}
 
 		if = {
 			limit = {
@@ -1357,28 +1465,29 @@ on_death = {
 			end_diarchy = yes
 		}
 
-		# # EP3, Wallada transfers possessions to her heir
-		# if = {
-		# 	limit = {
-		# 		root = character:andalusian_0003
-		# 		exists = player_heir
-		# 	}
-		# 	# save Wallada's scope
-		# 	save_scope_as = wallada
-		# 	random_character_artifact = {
-		# 		limit = {
-		# 			has_artifact_modifier = double_moon_modifier
-		# 		}
-		# 		set_owner = scope:wallada.primary_heir
-		# 		save_scope_as = double_moon_book
-		# 	}
-		# 	primary_heir = {
-		# 		trigger_event = {
-		# 			id = ep3_story_cycle_violet_poet.0004
-		# 			days = 1
-		# 		}
-		# 	}
-		# }
+		# Warcraft - removed: Wallada story (real-world character)
+		## EP3, Wallada transfers possessions to her heir
+		#if = {
+			#limit = {
+				#root = character:andalusian_0003
+				#exists = player_heir
+			#}
+			## save Wallada's scope
+			#save_scope_as = wallada
+			#random_character_artifact = {
+				#limit = {
+					#has_artifact_modifier = double_moon_modifier
+				#}
+				#set_owner = scope:wallada.primary_heir
+				#save_scope_as = double_moon_book
+			#}
+			#primary_heir = {
+				#trigger_event = {
+					#id = ep3_story_cycle_violet_poet.0004
+					#days = 1
+				#}
+			#}
+		#}
 
 		# Populate new contracts for laamp heirs.
 		player_heir ?= {
@@ -1443,48 +1552,52 @@ on_death = {
 		#Removes special modifiers for blood bros
 		mpo_remove_blood_brother_modifiers_effect = yes
 
+		# Warcraft - removed: Genghis Khan / Greatest of Khans tracking (real-world character, e_mongol_empire; gok_war_of_defiance_heir_transfer_effect not in GoA)
+
 		# MPO: Summon Wealthy Visitors notification event
-		# if = {
-		# 	limit = { has_variable = merchant_var }
-		# 	save_scope_as = merchant
-		# 	var:merchant_employer = {
-		# 		send_interface_toast = {
-		# 			title = mpo_call_for_merchants_dead_merchant_toast
-		# 			right_icon = scope:merchant
-		# 			custom_tooltip = mpo_call_for_merchants_dead_merchant_desc
-		# 		}
-		# 	}
-		# }
-		# if = {
-		# 	limit = {
-		# 		any_held_title = {
-		# 			has_variable = guaranteed_disastrous_succession
-		# 		}
-		# 	}
-		# 	primary_heir = {
-		# 		add_character_flag = had_mongolia_split
-		# 		save_scope_as = mongol_heir
-		# 	}
-		# 	every_held_title = {
-		# 		limit = {
-		# 			has_variable = guaranteed_disastrous_succession
-		# 		}
-		# 		remove_variable = guaranteed_disastrous_succession
-		# 	}
-		# 	break_up_mongol_empire_effect = yes
-		# 	scope:mongol_heir = {
-		# 		if = {
-		# 			limit = {
-		# 				has_character_flag = had_mongolia_split
-		# 			}
-		# 			trigger_event = {
-		# 				id = mpo_chaotic_kurultai_succession.1000
-		# 				days = 1
-		# 			}
-		# 		}
-		# 	}
-		# }
-		
+		# Warcraft - removed: MPO merchant toast and Mongol empire split (break_up_mongol_empire_effect not in GoA)
+		# MPO: Summon Wealthy Visitors notification event
+		#if = {
+			#limit = { has_variable = merchant_var }
+			#save_scope_as = merchant
+			#var:merchant_employer = {
+				#send_interface_toast = {
+					#title = mpo_call_for_merchants_dead_merchant_toast
+					#right_icon = scope:merchant
+					#custom_tooltip = mpo_call_for_merchants_dead_merchant_desc
+				#}
+			#}
+		#}
+		#if = {
+			#limit = {
+				#any_held_title = {
+					#has_variable = guaranteed_disastrous_succession
+				#}
+			#}
+			#primary_heir = {
+				#add_character_flag = had_mongolia_split
+				#save_scope_as = mongol_heir
+			#}
+			#every_held_title = {
+				#limit = {
+					#has_variable = guaranteed_disastrous_succession
+				#}
+				#remove_variable = guaranteed_disastrous_succession
+			#}
+			#break_up_mongol_empire_effect = yes
+			#scope:mongol_heir = {
+				#if = {
+					#limit = {
+						#has_character_flag = had_mongolia_split
+					#}
+					#trigger_event = {
+						#id = mpo_chaotic_kurultai_succession.1000
+						#days = 1
+					#}
+				#}
+			#}
+		#}
+
 		#ACH Officiator death during a coronation_advocate_domain
 
 		if = {
@@ -1527,40 +1640,41 @@ on_death = {
 				add_realm_law_skip_effects = uncrowned
 			}
 		}
+
 		# Warcraft 1.18 TODO - h_pandaria?
-		### TGP ###
-		## China ##
-		# Imperial murder catalyst
-		# if = {
-		# 	limit = {
-		# 		exists = title:h_pandaria.holder
-		# 		house ?= title:h_pandaria.holder.house
-		# 		exists = scope:killer
-		# 	}
-		# 	save_scope_as = imperial_death
-		# 	situation:dynastic_cycle = {
-		# 		if = {
-		# 			limit = {
-		# 				scope:imperial_death = title:h_pandaria.holder
-		# 				situation_top_has_catalyst = catalyst_hegemon_murdered
-		# 			}
-		# 			trigger_situation_catalyst = {
-		# 				catalyst = catalyst_hegemon_murdered
-		# 				character = scope:imperial_death
-		# 			}
-		# 		}
-		# 		else_if = {
-		# 			limit = {
-		# 				situation_top_has_catalyst = catalyst_imperial_family_member_murdered
-		# 			}
-		# 			trigger_situation_catalyst = {
-		# 				catalyst = catalyst_imperial_family_member_murdered
-		# 				character = scope:imperial_death
-		# 			}
-		# 		}
-		# 	}
-		# }
-		
+		#### TGP ###
+		### China ##
+		## Imperial murder catalyst
+		#if = {
+			#limit = {
+				#exists = scope:killer
+				#exists = title:h_pandaria.holder
+				#house ?= title:h_pandaria.holder.house
+			#}
+			#save_scope_as = imperial_death
+			#situation:dynastic_cycle = {
+				#if = {
+					#limit = {
+						#scope:imperial_death = title:h_pandaria.holder
+						#situation_top_has_catalyst = catalyst_hegemon_murdered
+					#}
+					#trigger_situation_catalyst = {
+						#catalyst = catalyst_hegemon_murdered
+						#character = scope:imperial_death
+					#}
+				#}
+				#else_if = {
+					#limit = {
+						#situation_top_has_catalyst = catalyst_imperial_family_member_murdered
+					#}
+					#trigger_situation_catalyst = {
+						#catalyst = catalyst_imperial_family_member_murdered
+						#character = scope:imperial_death
+					#}
+				#}
+			#}
+		#}
+
 		# Merit based governments
 		if = {
 			limit = {
@@ -1650,7 +1764,7 @@ on_death = {
 			if = {
 				limit = {
 					OR = {
-						NOT = { 
+						NOT = {
 							player_heir = { has_variable = not_subject_to_succession_trials }
 						}
 						primary_title.tier > player_heir.primary_title.tier
@@ -1777,7 +1891,7 @@ on_death = {
 					remove_house_modifier = oath_of_purge_pretenders_house
 				}
 			}
-		} 
+		}
 		# Warcraft - remove maitreya
 		# Ceremonial liege family
 		if = {
@@ -1788,7 +1902,7 @@ on_death = {
 			}
 			if = {
 				limit = { is_playable_character = no }
-				set_player_character = top_liege.primary_title.var:administrative_ui_special_title.holder
+				set_player_character = ceremonial_liege
 			}
 			create_title_and_vassal_change = {
 				type = appointment
@@ -1797,7 +1911,7 @@ on_death = {
 			random_held_title = {
 				limit = { is_noble_family_title = yes }
 				change_title_holder = {
-					holder = top_liege.primary_title.var:administrative_ui_special_title.holder
+					holder = ceremonial_liege
 					change = scope:change
 				}
 			}
@@ -1834,6 +1948,7 @@ on_death = {
 				}
 			}
 		}
+
 		#Beatify dead order founders
 		if = {
 			limit = {
@@ -1888,7 +2003,7 @@ on_death = {
 			}
 			if = {
 				limit = {
-					primary_title = {
+					primary_title ?= {
 						has_variable = founder
 						var:founder = {
 							is_alive = yes
@@ -1952,34 +2067,57 @@ on_death = {
 			else = {
 				add_trait = saint
 			}
+			#TODO_PAM_JC order should lose worldliness from its founder becoming a saint
 		}
-		#PAM - Holy Myron: the herb-gathering chaplain dies en route; inform whoever sent them
-		# if = {
-		# 	limit = {
-		# 		has_variable = pam_holy_myron_journey_tier
-		# 		exists = var:pam_holy_myron_liege
-		# 		var:pam_holy_myron_liege = { is_alive = yes }
-		# 	}
-		# 	save_scope_as = myron_chaplain
-		# 	var:pam_holy_myron_liege = {
-		# 		trigger_event = pam_holy_myron.0020
-		# 	}
-		# }
-		# CE3 achievement: Where There's a Will — the succession demander killed the cleric
-		# if = {
-		# 	limit = {
-		# 		exists = var:ce3_will_demander
-		# 		exists = scope:killer
-		# 		scope:killer = var:ce3_will_demander
-		# 		var:ce3_will_demander = { is_alive = yes }
-		# 	}
-		# 	var:ce3_will_demander = {
-		# 		set_variable = {
-		# 			name = ce3_will_victim
-		# 			value = root
-		# 		}
-		# 	}
-		# }
+		# Warcraft - removed: PAM Holy Myron (disabled since 1.20)
+		##PAM - Holy Myron: the herb-gathering chaplain dies en route; inform whoever sent them
+		#if = {
+			#limit = {
+				#has_variable = pam_holy_myron_journey_tier
+				#exists = var:pam_holy_myron_liege
+				#var:pam_holy_myron_liege = { is_alive = yes }
+			#}
+			#save_scope_as = myron_chaplain
+			#var:pam_holy_myron_liege = {
+				#trigger_event = pam_holy_myron.0020
+			#}
+		#}
+		# Warcraft - removed: CE3 achievement
+		## CE3 achievement: Where There's a Will — the succession demander killed the cleric
+		#if = {
+			#limit = {
+				#exists = var:ce3_will_demander
+				#exists = scope:killer
+				#scope:killer = var:ce3_will_demander
+				#var:ce3_will_demander = { is_alive = yes }
+			#}
+			#var:ce3_will_demander = {
+				#set_variable = {
+					#name = ce3_will_victim
+					#value = root
+				#}
+			#}
+		#}
+		# Warcraft - removed: CE3 achievement (clerical regions)
+		## CE3 achievement: The Father, the Son, and the Holy Grandson - pass the theocrat dynasty chain to the player's same-dynasty heir
+		#if = {
+			#limit = {
+				#is_ai = no
+				#has_variable = ce3_theocrat_dynasty_chain
+				#exists = dynasty
+				#player_heir ?= { dynasty ?= root.dynasty }
+			#}
+			#save_scope_value_as = {
+				#name = ce3_theocrat_dynasty_chain_predecessor
+				#value = var:ce3_theocrat_dynasty_chain
+			#}
+			#player_heir = {
+				#trigger_event = {
+					#on_action = ce3_theocrat_dynasty_chain_succession
+					#days = 1
+				#}
+			#}
+		#}
 		#If you are a Christian ruler who does not take pam_decision_last_rites their will have their legitimacy and vassal opinion lowered
 		if = {
 			limit = {
@@ -2015,18 +2153,47 @@ on_death = {
 			  add_legitimacy = massive_legitimacy_loss
 			} 
 		}
-		# PAM - Catalysts
-		# if = {
-		# 	limit = {
-		# 		pam_head_of_rite_had_short_reign_trigger = yes
-		# 		situation:the_christian_church ?= {
-		# 			situation_top_has_catalyst = catalyst_clergy_hor_short_reign
-		# 		}
-		# 	}
-		# 	situation:the_christian_church = {
-		# 		trigger_situation_catalyst = catalyst_clergy_hor_short_reign
-		# 	}
-		# }
+
+		### GDP ###
+		gdp_merchant_charter_patron_death_effect = yes
+		#Sort out the next Guelph & Ghibelline leader
+		if = {
+			limit = {
+				exists = situation:guelph_ghibelline
+				OR = {
+					exists = var:guelph_leader
+					exists = var:ghibelline_leader
+				}
+			}
+			try_set_up_new_gg_leader_effect = yes
+		}
+
+		# Allow the player to pick great schism stance when dying and becoming an heir that already has one
+		if = {
+			limit = {
+				is_ai = no
+				player_heir ?= {
+					has_variable = pam_schism_stance
+				}
+			}
+			player_heir = {
+				remove_variable = pam_schism_stance
+			}
+		}
+
+		# Warcraft - removed: Christian Church situation catalysts
+		## PAM - Catalysts
+		#if = {
+			#limit = {
+				#pam_head_of_rite_had_short_reign_trigger = yes
+				#situation:the_christian_church ?= {
+					#situation_top_has_catalyst = catalyst_clergy_hor_short_reign
+				#}
+			#}
+			#situation:the_christian_church = {
+				#trigger_situation_catalyst = catalyst_clergy_hor_short_reign
+			#}
+		#}
 
 		#Piety loss when someone kills them, but not in battle, and not if execution already applied it
 		if = {
@@ -2048,105 +2215,106 @@ on_death = {
 			}
 		}
 
-		# Only the highest-ranking office contributes a kill catalyst
-		# if = {
-		# 	limit = {
-		# 		pam_the_christian_church_head_of_faith_murdered_catalyst_trigger = yes
-		# 	}
-		# 	if = {
-		# 		limit = {
-		# 			situation:the_christian_church ?= {
-		# 				situation_top_has_catalyst = catalyst_the_christian_church_head_of_faith_murdered
-		# 			}
-		# 		}
-		# 		situation:the_christian_church = {
-		# 			trigger_situation_catalyst = catalyst_the_christian_church_head_of_faith_murdered
-		# 		}
-		# 	}
-		# }
-		# else_if = {
-		# 	limit = {
-		# 		pam_clergy_cardinal_murdered_catalyst_trigger = yes
-		# 	}
-		# 	if = {
-		# 		limit = {
-		# 			situation:the_christian_church ?= {
-		# 				situation_top_has_catalyst = catalyst_clergy_cardinal_murdered
-		# 			}
-		# 		}
-		# 		situation:the_christian_church = {
-		# 			trigger_situation_catalyst = catalyst_clergy_cardinal_murdered
-		# 		}
-		# 	}
-		# }
-		# else_if = {
-		# 	limit = {
-		# 		pam_clergy_head_of_rite_murdered_catalyst_trigger = yes
-		# 	}
-		# 	if = {
-		# 		limit = {
-		# 			situation:the_christian_church ?= {
-		# 				situation_top_has_catalyst = catalyst_clergy_head_of_rite_murdered
-		# 			}
-		# 		}
-		# 		situation:the_christian_church = {
-		# 			trigger_situation_catalyst = catalyst_clergy_head_of_rite_murdered
-		# 		}
-		# 	}
-		# }
-		# else_if = {
-		# 	limit = {
-		# 		pam_clergy_archbishop_murdered_catalyst_trigger = yes
-		# 	}
-		# 	if = {
-		# 		limit = {
-		# 			situation:the_christian_church ?= {
-		# 				situation_top_has_catalyst = catalyst_clergy_archbishop_murdered
-		# 			}
-		# 		}
-		# 		situation:the_christian_church = {
-		# 			trigger_situation_catalyst = catalyst_clergy_archbishop_murdered
-		# 		}
-		# 	}
-		# }
-		# else_if = {
-		# 	limit = {
-		# 		pam_clergy_court_chaplain_murdered_catalyst_trigger = yes
-		# 	}
-		# 	if = {
-		# 		limit = {
-		# 			situation:the_christian_church ?= {
-		# 				situation_top_has_catalyst = catalyst_clergy_court_chaplain_murdered
-		# 			}
-		# 		}
-		# 		situation:the_christian_church = {
-		# 			trigger_situation_catalyst = catalyst_clergy_court_chaplain_murdered
-		# 		}
-		# 	}
-		# }
-		# if = { # Murder of a schism-rite head by the opposing rite feeds Great Schism progress
-		# 	limit = {
-		# 		has_pam_dlc_trigger = yes
-		# 		pam_died_from_murder_reason_trigger = yes
-		# 		exists = scope:killer
-		# 		pam_schism_head_of_rite_and_opposing_character_trigger = {
-		# 			HEAD = root
-		# 			OTHER = scope:killer
-		# 		}
-		# 	}
-		# 	pam_change_great_schism_progress_effect = {
-		# 		VALUE = pam_great_schism_progress_head_of_rite_murdered_value
-		# 		TT = pam_great_schism_progress_head_of_rite_murdered_tt
-		# 	}
-		# }
-		# if = {
-		# 	limit = {
-		# 		pam_the_christian_church_ruler_died_in_battle_against_non_christian_catalyst_trigger = yes
-		# 	}
-		# 	situation:the_christian_church = {
-		# 		trigger_situation_catalyst = catalyst_the_christian_church_ruler_died_in_battle_against_non_christian
-		# 	}
-		# }
+		# Warcraft - removed: Christian Church situation catalysts and Great Schism progress
+		## Only the highest-ranking office contributes a kill catalyst
+		#if = {
+			#limit = {
+				#pam_the_christian_church_head_of_faith_murdered_catalyst_trigger = yes
+			#}
+			#if = {
+				#limit = {
+					#situation:the_christian_church ?= {
+						#situation_top_has_catalyst = catalyst_the_christian_church_head_of_faith_murdered
+					#}
+				#}
+				#situation:the_christian_church = {
+					#trigger_situation_catalyst = catalyst_the_christian_church_head_of_faith_murdered
+				#}
+			#}
+		#}
+		#else_if = {
+			#limit = {
+				#pam_clergy_cardinal_murdered_catalyst_trigger = yes
+			#}
+			#if = {
+				#limit = {
+					#situation:the_christian_church ?= {
+						#situation_top_has_catalyst = catalyst_clergy_cardinal_murdered
+					#}
+				#}
+				#situation:the_christian_church = {
+					#trigger_situation_catalyst = catalyst_clergy_cardinal_murdered
+				#}
+			#}
+		#}
+		#else_if = {
+			#limit = {
+				#pam_clergy_head_of_rite_murdered_catalyst_trigger = yes
+			#}
+			#if = {
+				#limit = {
+					#situation:the_christian_church ?= {
+						#situation_top_has_catalyst = catalyst_clergy_head_of_rite_murdered
+					#}
+				#}
+				#situation:the_christian_church = {
+					#trigger_situation_catalyst = catalyst_clergy_head_of_rite_murdered
+				#}
+			#}
+		#}
+		#else_if = {
+			#limit = {
+				#pam_clergy_archbishop_murdered_catalyst_trigger = yes
+			#}
+			#if = {
+				#limit = {
+					#situation:the_christian_church ?= {
+						#situation_top_has_catalyst = catalyst_clergy_archbishop_murdered
+					#}
+				#}
+				#situation:the_christian_church = {
+					#trigger_situation_catalyst = catalyst_clergy_archbishop_murdered
+				#}
+			#}
+		#}
+		#else_if = {
+			#limit = {
+				#pam_clergy_court_chaplain_murdered_catalyst_trigger = yes
+			#}
+			#if = {
+				#limit = {
+					#situation:the_christian_church ?= {
+						#situation_top_has_catalyst = catalyst_clergy_court_chaplain_murdered
+					#}
+				#}
+				#situation:the_christian_church = {
+					#trigger_situation_catalyst = catalyst_clergy_court_chaplain_murdered
+				#}
+			#}
+		#}
+		#if = { # Murder of a schism-rite head by the opposing rite feeds Great Schism progress
+			#limit = {
+				#has_pam_dlc_trigger = yes
+				#pam_died_from_murder_reason_trigger = yes
+				#exists = scope:killer
+				#pam_schism_head_of_rite_and_opposing_character_trigger = {
+					#HEAD = root
+					#OTHER = scope:killer
+				#}
+			#}
+			#pam_change_great_schism_progress_effect = {
+				#VALUE = pam_great_schism_progress_head_of_rite_murdered_value
+				#TT = pam_great_schism_progress_head_of_rite_murdered_tt
+			#}
+		#}
+		#if = {
+			#limit = {
+				#pam_the_christian_church_ruler_died_in_battle_against_non_christian_catalyst_trigger = yes
+			#}
+			#situation:the_christian_church = {
+				#trigger_situation_catalyst = catalyst_the_christian_church_ruler_died_in_battle_against_non_christian
+			#}
+		#}
 		pam_cardinal_vacancy_on_death_effect = yes
 		if = {
 			limit = { has_variable = pam_propagate_word_of_my_sainthood }
@@ -2257,7 +2425,7 @@ on_death = {
 		fp1_other_decisions.0063	# FP1: designated HumSac has died
 		fp1_other_decisions.0064	# FP1: remove counties offended by HumSac modifier
 		bp1_house_feud.9000 	# BP1: save rivals on death and fire inheritance on action
-		#ep3_frankokratia_events.0021 #EP3 keep frankokratia leaders in the plot
+		#ep3_frankokratia_events.0021 #EP3 keep frankokratia leaders in the plot # Warcraft
 		mpo_nomad_events.1090 #Nomad widow-marrying event
 		death_management.0123 # House Relations
 	}
@@ -2289,6 +2457,35 @@ pam_dulia_personal_sainthood_convert = {
 		}
 	}
 }
+
+# Root = the player's heir, one day after the player's same-dynasty predecessor died
+# scope:ce3_theocrat_dynasty_chain_predecessor = the predecessor's chain length
+ce3_theocrat_dynasty_chain_succession = {
+	trigger = {
+		is_ai = no
+		exists = scope:ce3_theocrat_dynasty_chain_predecessor
+		government_has_flag = government_is_theocracy
+		any_held_title = { has_clerical_region = yes }
+	}
+	effect = {
+		set_variable = {
+			name = ce3_theocrat_dynasty_chain
+			value = {
+				add = scope:ce3_theocrat_dynasty_chain_predecessor
+				add = 1
+			}
+		}
+		if = {
+			limit = { var:ce3_theocrat_dynasty_chain >= 3 }
+			add_achievement_global_variable_effect = {
+				VARIABLE = ce3_07_the_father_the_son_and_the_holy_grandson_achievement_unlocked
+				VALUE = yes
+			}
+		}
+	}
+}
+
+# Warcraft - removed: ludwig_german_salzburg_to_karlmann (real-world characters and titles)
 
 # Root = character
 # Triggered when someone is about to die from a natural death but is given a second chance by meeting
