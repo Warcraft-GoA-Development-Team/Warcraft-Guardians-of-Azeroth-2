@@ -3,6 +3,26 @@
 # Warcraft - Ikari: I put all the warcraft yearly_global_pulse inside "wc_yearly_on_actions.txt" since we have MANY invasions and story cycles
 yearly_global_pulse = {
 	effect = {
+		# Random chance for the Black Plague to spawn
+		bd_random_game_rule_effect = yes
+		# Warcraft - removed: Daoxue rite unlock (rite:daoxue is not in GoA) and historical character spawner (spawn_historical_characters_effect is not in GoA)
+		# # Daoxue is disabled in the 867 history and nothing else enables it during play
+		# if = {
+		# 	limit = {
+		# 		current_year >= 1050
+		# 		rite:daoxue ?= { is_rite_enabled = no }
+		# 	}
+		# 	rite:daoxue = { set_rite_enabled = yes }
+		# }
+		# # Historical character spawner
+		# if = {
+		# 	limit = {
+		# 		NOT = {
+		# 			has_game_rule = no_historical_characters
+		# 		}
+		# 	}
+		# 	spawn_historical_characters_effect = yes
+		# }
 		# TGP House Relations tracking
 		every_dynasty = {
 			every_dynasty_house = {
@@ -32,6 +52,113 @@ yearly_global_pulse = {
 				every_tributary = {
 					limit = { subject_standing > 0 }
 					add_subject_standing = -1
+				}
+			}
+		}
+		# Empire Faith Gate: multi-empire-same-faith legitimacy (iterate list, not every_independent_ruler).
+		if = {
+			limit = { empire_faith_gate_enabled_trigger = yes }
+			every_in_global_list = {
+				variable = efg_empire_holders
+				limit = {
+					is_alive = yes
+					is_landed = yes
+					highest_held_title_tier >= tier_empire
+				}
+				save_temporary_scope_as = efg_ruler
+				# Characters with multiple empire titles are exempt.
+				if = {
+					limit = {
+						faith_has_existing_empire_holder_trigger = yes
+						# Skip characters still in pending; empire_faith_gate.0002 applies them.
+						NOT = { exists = var:efg_modifier_pending_end_year }
+						any_in_global_list = {
+							variable = efg_empire_holders
+							efg_same_faith_empire_holder_trigger = yes
+							count >= 2
+						}
+					}
+					remove_character_modifier = multi_empire_same_faith_penalty_1
+					remove_character_modifier = multi_empire_same_faith_penalty_2
+					remove_character_modifier = multi_empire_same_faith_penalty_3
+					# Tier: 4+ = 3, 3 = 2, 2 = 1 (only two list scans)
+					if = {
+						limit = {
+							any_in_global_list = {
+								variable = efg_empire_holders
+								efg_same_faith_empire_holder_trigger = yes
+								count >= 4
+							}
+						}
+						add_character_modifier = {
+							modifier = multi_empire_same_faith_penalty_3
+						}
+					}
+					else_if = {
+						limit = {
+							any_in_global_list = {
+								variable = efg_empire_holders
+								efg_same_faith_empire_holder_trigger = yes
+								count >= 3
+							}
+						}
+						add_character_modifier = {
+							modifier = multi_empire_same_faith_penalty_2
+						}
+					}
+					else = {
+						add_character_modifier = {
+							modifier = multi_empire_same_faith_penalty_1
+						}
+					}
+
+					# Empire Faith Gate: make AI emperors treat same-faith competitors as rivals.
+					if = {
+						limit = {
+							is_ai = yes
+							has_contested_empire_trigger = yes
+							rite = { rite_has_parameter = excommunication_active }
+						}
+						every_in_global_list = {
+							variable = efg_empire_holders
+							limit = {
+								NOT = { this = scope:efg_ruler }
+								efg_same_faith_empire_holder_trigger = yes
+								scope:efg_ruler = {
+									NOT = {
+										has_relation_rival = prev
+									}
+								}
+							}
+							scope:efg_ruler = {
+								set_relation_rival_effect = {
+									TARGET = prev
+									REASON = efg_contested_empire_rivalry
+								}
+							}
+						}
+					}
+				}
+				else_if = {
+					limit = {
+						OR = {
+							has_contested_empire_trigger = yes
+							has_variable = efg_modifier_pending_end_year
+						}
+						OR = {
+							NOT = { faith_has_existing_empire_holder_trigger = yes }
+							NOT = {
+								any_in_global_list = {
+									variable = efg_empire_holders
+									efg_same_faith_empire_holder_trigger = yes
+									count >= 2
+								}
+							}
+						}
+					}
+					remove_character_modifier = multi_empire_same_faith_penalty_1
+					remove_character_modifier = multi_empire_same_faith_penalty_2
+					remove_character_modifier = multi_empire_same_faith_penalty_3
 				}
 			}
 		}
@@ -71,6 +198,7 @@ yearly_global_pulse = {
 		wc_yearly_global_pulse # Warcraft
 		inspiration_maintenance_global_pulse
 		natural_disaster_maintenance_global_pulse
+		gdp_merchant_population_global_pulse
 	}
 }
 
@@ -196,6 +324,8 @@ yearly_playable_pulse = {
 			if = {
 				limit = {
 					has_treasury = yes
+					# We exclude republics here - they are a bit different and require separate handling (see republic_event.0020)
+					NOT = { government_has_flag = government_is_republic }
 				}
 				trigger_event = tgp_china_ministry.0100
 			}
@@ -243,23 +373,35 @@ yearly_playable_pulse = {
 		# Yearly house head opinion update: to change into only one log maybe?
 		if = {
 			limit = {
-				government_has_flag = government_is_clan
+				OR = {
+					government_has_flag = government_uses_house_unity
+					government_has_flag = government_uses_company_sentiment
+				}
 				exists = house
 				is_house_head = yes
 			}
 			save_scope_as = unity_target
 			if = {
 				limit = {
-					has_variable = {
-						name = steer_unity_towards_harmonious_passive_gain
-						name = steer_unity_towards_antagonistic_passive_loss
+					OR = {
+						has_character_flag = steer_unity_towards_harmonious_passive_gain
+						has_character_flag = steer_unity_towards_ennobled_passive_gain
+						has_character_flag = steer_unity_towards_antagonistic_passive_loss
+						has_character_flag = steer_unity_towards_rapacious_passive_loss
 					}
 				}
 				house = {
 					add_unity_value = {
 						value = {
 							if = {
-								limit = { root = { has_character_flag = steer_unity_towards_harmonious_passive_gain } }
+								limit = {
+									root = {
+										OR = {
+											has_character_flag = steer_unity_towards_harmonious_passive_gain
+											has_character_flag = steer_unity_towards_ennobled_passive_gain
+										}
+									}
+								}
 								add = medium_unity_gain
 							}
 							else = {
@@ -451,8 +593,10 @@ yearly_playable_pulse = {
 			}
 		}
 
-		if = {
+		if = { # Failsafe to ensure we don't get independent noble families
 			limit = {
+				any_held_title = { is_noble_family_title = yes }
+				NOT = { government_has_flag = government_has_merchant_company }
 				OR = {
 					NOT = { government_allows = noble_families }
 					AND = {
@@ -463,6 +607,11 @@ yearly_playable_pulse = {
 						}
 					}
 				}
+			}
+			if = {
+				limit = { is_ai = no }
+				primary_title = { save_scope_as = lost_primary_title }
+				trigger_event = ep3_laamps.0041
 			}
 			every_held_title = {
 				limit = { is_noble_family_title = yes }
@@ -484,7 +633,7 @@ yearly_playable_pulse = {
 				}
 				admin_change_government_effect = yes
 			}
-			# Failsafe to ensure we don't have a noble family holding land without other titles - Give any held land to liege
+			# Failsafe so a noble family is not left holding only barony or lower landed titles. Any land they hold goes to the liege
 			else_if = {
 				limit = {
 					# They are a Vassal
@@ -495,23 +644,11 @@ yearly_playable_pulse = {
 						save_temporary_scope_as = nf_title_temp
 					}
 					# And no other high tier Titles
-					trigger_if = {
-						limit = { government_has_flag = government_has_county_tier_noble_families }
-						NOT = {
-							any_held_title = {
-								tier >= tier_county
-								is_noble_family_title = no
-								is_landless_type_title = no
-							}
-						}
-					}
-					trigger_else = {
-						NOT = {
-							any_held_title = {
-								tier >= tier_duchy
-								is_noble_family_title = no
-								is_landless_type_title = no
-							}
+					NOT = {
+						any_held_title = {
+							tier >= tier_county
+							is_noble_family_title = no
+							is_landless_type_title = no
 						}
 					}
 				}
@@ -524,6 +661,7 @@ yearly_playable_pulse = {
 					limit = {
 						is_landless_type_title = no
 						is_noble_family_title = no
+						is_capital_barony = no
 					}
 					add_to_list = revoked_titles
 				}
@@ -555,6 +693,158 @@ yearly_playable_pulse = {
 				has_character_flag = examinations_ai_override
 			}
 			ai_attempt_to_host_activity = activity_imperial_examination
+		}
+		
+		# MERCHANTS
+		if = {
+			limit = { government_has_flag = government_is_merchant }
+			# AI Associate handling
+			if = {
+				limit = {
+					is_available_quick = {
+						ai = yes
+						adult = yes
+						imprisoned = no
+						alive = yes
+					}
+					is_house_head = yes
+					exists = location.county
+					NOT = { has_character_flag = gdp_merchant_ai_market_recruit_cooldown }
+					short_term_gold >= gdp_merchant_ai_market_recruit_gold_value
+					any_courtier = {
+						gdp_can_be_trader_trigger = yes
+						count < root.num_trade_routes
+					}
+				}
+				gdp_merchant_ai_market_recruit_effect = yes
+			}
+			# Contracts
+			if = {
+				limit = {
+					trigger_if = {
+						limit = { is_ai = yes }
+						is_available = yes
+					}
+				}
+				# Unity contracts
+				random = {
+					chance = {
+						value = 25
+						if = {
+							limit = {
+								house ?= { has_house_unity_stage = opportunistic_cs }
+							}
+							add = 25
+						}
+						if = {
+							limit = { has_character_flag = unity_contract_frequency_cooldown }
+							multiply = 0
+						}
+					}
+					trigger_event = { on_action = spawn_unity_contract_on_action }
+				}
+				if = {
+					limit = {
+						house ?= { # Trade opportunities only spawn yearly with high unity
+							OR = {
+								has_house_unity_stage = grasping_cs
+								has_house_unity_stage = ennobled_cs
+							}
+						}
+					}
+					# Trade opportunities
+					random = {
+						chance = {
+							value = 50
+							if = {
+								limit = { has_character_flag = trade_opportunity_frequency_cooldown }
+								subtract = 35
+							}
+							else_if = {
+								limit = {
+									house ?= { has_house_unity_stage = ennobled_cs }
+								}
+								add = 25
+							}
+						}
+						trigger_event = { on_action = spawn_trade_opportunity_contract_on_action }
+					}
+					# Luxury contracts
+					random = {
+						chance = {
+							value = 70
+							if = {
+								limit = { has_character_flag = luxury_contract_frequency_cooldown }
+								subtract = 50
+							}
+							if = {
+								limit = {
+									NOT = { has_realm_law = company_purpose_caravaneer }
+								}
+								subtract = 50
+							}
+						}
+						trigger_event = { on_action = spawn_luxury_contract_on_action }
+					}
+				}
+			}
+			# Passive XP
+			if = {
+				limit = {
+					is_adult = yes # children never learn anything
+					any_trade_route = { gdp_merchant_trade_route_grants_caravaneer_xp_trigger = yes }
+				}
+				send_interface_message = {
+					type = event_trade_good
+					title = caravaneer_passive_xp_title
+					add_trait_xp = {
+						trait = lifestyle_merchant
+						track = caravaneer
+						value = gdp_merchant_yearly_caravaneer_xp_value
+					}
+				}
+			}
+		}
+
+		# PATRICIANS
+		if = {
+			limit = {
+				gdp_is_patrician_trigger = yes
+				trigger_if = {
+					limit = { is_ai = yes }
+					is_available = yes
+					trigger_if = {
+						limit = { is_landed = yes }
+						is_at_war = no
+					}
+				}
+			}
+			# Trade opportunities
+			random = {
+				chance = {
+					value = 50
+					if = {
+						limit = { has_character_flag = trade_opportunity_frequency_cooldown }
+						subtract = 35
+					}
+				}
+				trigger_event = {
+					on_action = spawn_republic_trade_opportunity_contract_on_action
+				}
+			}
+			# Luxury contracts
+			random = {
+				chance = {
+					value = 20
+					if = {
+						limit = { has_character_flag = luxury_contract_frequency_cooldown }
+						subtract = 50
+					}
+				}
+				trigger_event = {
+					on_action = spawn_luxury_contract_on_action
+				}
+			}
 		}
 
 		# Scalable Modifiers which needs to be reapplied
@@ -630,13 +920,8 @@ yearly_playable_pulse = {
 				is_ai = no
 				has_government = landless_adventurer_government
 				location != domicile.domicile_location
-				is_imprisoned = no
-				is_travelling = no
-				NOT = {
-					exists = involved_activity
-				}
+				should_in_default_location_trigger = yes
 				num_taken_task_contracts <= 0
-				is_commanding_army = no
 			}
 			set_location_to_default = yes
 		}
@@ -644,6 +929,7 @@ yearly_playable_pulse = {
 			limit = {
 				government_allows = merit
 			}
+			military_service_yearly_merit_effect = yes
 			if = {
 				limit = {
 					is_landed = yes
@@ -655,13 +941,7 @@ yearly_playable_pulse = {
 							location != root.capital_province
 						}
 						trigger_else = { always = yes }
-						is_imprisoned = no
-						is_travelling = no
-						is_commanding_army = no
-						NOR = {
-							exists = involved_activity
-							exists = knight_army
-						}
+						should_in_default_location_trigger = yes
 					}
 					set_location_to_default = yes
 				}
@@ -677,13 +957,7 @@ yearly_playable_pulse = {
 							location != root.domicile.domicile_location
 						}
 						trigger_else = { always = yes }
-						is_imprisoned = no
-						is_travelling = no
-						is_commanding_army = no
-						NOR = {
-							exists = involved_activity
-							exists = knight_army
-						}
+						should_in_default_location_trigger = yes
 					}
 					set_location_to_default = yes
 				}
@@ -700,11 +974,14 @@ yearly_playable_pulse = {
 			}
 			remove_character_modifier = mpo_confederation_member_modifier
 		}
-		# Stray player Herders get turned into Nomads
+		# Stray player Herders get turned into Nomads, as do Herders that have grown past a single county
 		if = {
 			limit = {
-				is_ai = no
 				government_has_flag = government_is_herder
+				OR = {
+					is_ai = no
+					highest_held_title_tier > tier_county
+				}
 			}
 			every_held_title = {
 				limit = {
@@ -718,6 +995,11 @@ yearly_playable_pulse = {
 				}
 			}
 			change_government = nomad_government
+		}
+		#Estate office governor efficiency for house members
+		if = {
+			limit = { is_house_head = yes }
+			house = { refresh_estate_household_clerks_house_modifier_effect = yes }
 		}
 
 		######################
@@ -1338,7 +1620,7 @@ yearly_playable_pulse = {
 				rite = { rite_has_parameter = tenet_love_thy_neighbour_county_bonus }
 				any_held_county = {
 					faith = prev.faith
-					county_opinion >= 60
+					popular_opinion >= 60
 					NOT = {
 						has_county_modifier = tenet_love_thy_neighbour_modifier
 					}
@@ -1347,7 +1629,7 @@ yearly_playable_pulse = {
 			random_held_county = {
 				limit = {
 					faith = prev.faith
-					county_opinion >= 60
+					popular_opinion >= 60
 					NOT = {
 						has_county_modifier = tenet_love_thy_neighbour_modifier
 					}
@@ -1521,6 +1803,27 @@ yearly_playable_pulse = {
 				trigger_event = accolade.0110
 			}
 		}
+
+		# GDP Trade Opportunities
+		if = {
+			limit = {
+				is_landless_merchant = yes
+				trigger_if = {
+					limit = { is_ai = yes }
+					is_available = yes
+				}
+			}
+			random = {
+				chance = {
+					value = 70
+					if = {
+						limit = { has_character_flag = trade_opportunity_frequency_cooldown }
+						subtract = 50
+					}
+				}
+				trigger_event = { on_action = spawn_trade_opportunity_contract_on_action }
+			}
+		}
 		if = {
 			limit = {
 				NOT = { exists = puppeteer }
@@ -1564,12 +1867,22 @@ yearly_playable_pulse = {
 	events = {
 		court_maintenance.0012 # Dynasty banner improves with renown
 		court_maintenance.0013 # Remove duplicate dynasty banners
+		gdp_purpose_events.0001 # You're in debt, a merchant offers a way out
+		gdp_merchant.9020 # Commission trade route
+		gdp_merchant.1200 # Merchant associate promise
+		vassal.2205 # Loan reminder
 	}
 	on_actions = {
 		ai_character_pulse
 		delay = { days = 75 }
 
 		pagan_conversion_pulse
+
+		# GDP
+		gdp_republic_popular_opinion_pulse
+		gdp_merchant_ai_trade_monopoly_pulse
+		gdp_republic_ai_trade_monopoly_pulse
+		gdp_trade_league_ai_trade_monopoly_pulse
 	}
 }
 
@@ -1578,6 +1891,7 @@ yearly_playable_pulse = {
 three_year_playable_pulse = {
 	events = {
 		adultery.0001 #Suspected spouse/soulmate of cheating (increased chance when there is a lover, but can also trigger otherwise)
+		gdp_merchant.8020 # Domicile visitor
 	}
 	random_events = {
 		800 = 0
@@ -1760,7 +2074,10 @@ three_year_playable_pulse = {
 					save_scope_as = new_nomad_title
 				}
 				domicile ?= {
-					add_domicile_building = yurt_main_02
+					if = {
+						limit = { has_domicile_building = yurt_main_01 }
+						add_domicile_building = yurt_main_02
+					}
 					add_random_yurt_external_building_effect = yes
 					add_random_yurt_external_building_effect = yes
 					upgrade_random_yurt_external_building_effect = yes
@@ -1874,7 +2191,32 @@ three_year_playable_pulse = {
 				}
 			}
 		}
-		#pam_christian_situation_hof_incite_holy_war_effect = yes
+
+		# Republic maintenance
+		if = {
+			limit = {
+				gdp_is_assembly_head_trigger = yes
+			}
+			# Effect to add more patricians as needed
+			gdp_adjust_number_of_patrician_families_effect = yes
+			# Update the treasury budget
+			trigger_event = republic_event.0020
+			# Read by gdp_merchant_company_keep_trigger if the republic falls
+			add_character_flag = {
+				flag = gdp_notable_republic_family
+				years = 4
+			}
+			if = {
+				limit = { highest_held_title_tier >= tier_kingdom }
+				every_vassal = {
+					limit = { government_has_flag = government_is_republic }
+					add_character_flag = {
+						flag = gdp_notable_republic_family
+						years = 4
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -1906,7 +2248,7 @@ five_year_playable_pulse = {
 				has_dlc_feature = legends
 				piety_level >= very_high_piety_level
 				NOT = { has_variable = saintly_deed_var }
-				NOT = { # Warcraft - remove gamerule
+				NOR = { # Warcraft - remove gamerule
 					# has_game_rule = historical_legends_only
 					has_personal_legend_seed = holy
 				}
@@ -2119,12 +2461,7 @@ quarterly_playable_pulse = {
 		realm_maintenance_quarterly_pulse
 
 		# Event pools
-		stewardship_lifestyle_progress_pulse
-		intrigue_lifestyle_progress_pulse
-		diplomacy_lifestyle_progress_pulse
-		martial_lifestyle_progress_pulse
-		learning_lifestyle_progress_pulse
-		wanderer_lifestyle_progress_pulse
+		lifestyle_progress_pulse
 
 		# Relation pulses are spread out across the four quarterly pulses a year
 		lover_quarterly_pulse
@@ -2138,6 +2475,11 @@ quarterly_playable_pulse = {
 		# MPO
 		mpo_tributary_check_pulse
 
+		# GDP
+		gdp_merchant_company_debt_pulse
+		gdp_trade_route_maturity_pulse
+		gdp_trade_envoys_resume_pulse
+		ep5_09_wearer_of_many_hats_achievement_pulse
 		# Warcraft
 		# magic_lifestyles_progress_pulse - TODO
 
@@ -2155,6 +2497,18 @@ quarterly_playable_pulse = {
 			}
 		}
 		100 = ep3_yearly_events_laamps
+	}
+}
+
+# A character only has one lifestyle, so at most one of these pulses can be valid
+lifestyle_progress_pulse = {
+	first_valid_on_action = {
+		stewardship_lifestyle_progress_pulse
+		intrigue_lifestyle_progress_pulse
+		diplomacy_lifestyle_progress_pulse
+		martial_lifestyle_progress_pulse
+		learning_lifestyle_progress_pulse
+		wanderer_lifestyle_progress_pulse
 	}
 }
 
@@ -2200,6 +2554,7 @@ random_yearly_playable_pulse = {
 		3 = tgp_mandala_yearly_events
 		6 = ongoing_house_feud_events
 		10 = mpo_yearly_events_nomads
+		6 = gdp_merchant_yearly_events
 	}
 	effect = {
 		# Special Holy Seeds drops
@@ -2210,7 +2565,7 @@ random_yearly_playable_pulse = {
 					has_trait = theologian
 					#has_trait = sayyid
 				#}
-				NOT = {
+				NOR = {
 					#has_game_rule = historical_legends_only
 					has_personal_legend_seed = holy
 				}
@@ -2260,10 +2615,7 @@ random_yearly_playable_pulse = {
 		if = {
 			limit = {
 				is_ai = yes
-				OR = {
-					is_independent_ruler = yes
-					top_superior ?= this
-				}
+				is_treasury_budget_controller = yes
 				has_treasury = yes
 				OR = {
 					 # In big treasury debt
@@ -2320,12 +2672,10 @@ random_yearly_playable_pulse = {
 random_yearly_everyone_pulse = {
 	on_actions = {
 		yearly_health_pulse
-		stress_pulse
 		prison_maintenance_pulse
 		house_feud_ai_scheme_pulse
 	}
 	events = {
-		holy_order.0206 #To increment the years passed since loan
 		marriage_interaction.0007 #One of the betrothed became part of clergy that doesn't allow marriage
 		#tgp_silk_road_events.0100 #Culture adopts controlled Silk Road market innovation
 	}
@@ -2431,25 +2781,29 @@ five_year_everyone_pulse = {
 			move_budget_gold = { gold = long_term_gold from = budget_long_term to = budget_short_term }
 		}
 
-			# Warcraft
-			# FP2 - Checks to start El Cid's Travels
-			#if = {
-			#	limit = { # Am I El Cid?
-			#		this = character:107590
-			#		NOT = { has_character_flag = has_already_begun_travelling } # Separate first check, for performance
-			#
-			#		NOT = { # Start date employer is either dead or gone
-			#			OR = {
-			#				top_liege = character:107500
-			#				liege = character:107500
-			#				employer = character:107500
-			#			}
-			#		}
-			#		is_available_healthy_ai_adult = yes # Am I ready to go on an adventure?
-			#	}
-			#	trigger_event = fp2_struggle.2045
-			#}
-			# End of Warcraft
+		purge_excess_baron_gold_effect = yes # keep barons from hoarding gold they won't spend in their lifetime
+
+		# Warcraft
+		# FP2 - Checks to start El Cid's Travels
+		# if = {
+		# 	limit = { # Am I El Cid?
+		# 		has_fp2_dlc_trigger = yes
+		# 		has_playable_adventurer_dlc_trigger = no
+		# 		this = character:107590
+		# 		NOT = { has_character_flag = has_already_begun_travelling } # Separate first check, for performance
+
+		# 		NOT = { # Start date employer is either dead or gone
+		# 			OR = {
+		# 				top_liege = character:107500
+		# 				liege = character:107500
+		# 				employer = character:107500
+		# 			}
+		# 		}
+		# 		is_available_healthy_ai_adult = yes # Am I ready to go on an adventure?
+		# 	}
+		# 	trigger_event = fp2_struggle.2045
+		# }
+		# End of Warcraft
 		#young nobodies getting castrated
 		if = {
 			limit = {
@@ -2511,6 +2865,34 @@ three_year_pool_pulse = {
 			}
 		}
 		100 = courtier_guest_management.4001 # Wanderer becomes an adventurer
+	}
+	on_actions = {
+		gdp_merchant_pool_pulse
+		gdp_minority_merchant_pool_pulse
+	}
+}
+
+gdp_merchant_pool_pulse = {
+	trigger = {
+		is_pool_character = yes
+		gdp_should_spawn_new_merchant_company_trigger = yes
+	}
+	random_events = {
+		chance_to_happen = 25
+		100 = gdp_merchant.4001 # Pool character becomes a merchant company
+	}
+}
+
+gdp_minority_merchant_pool_pulse = {
+	trigger = {
+		exists = global_var:gdp_minority_merchant_spawn_quota
+		global_var:gdp_minority_merchant_spawn_quota > 0
+		is_pool_character = yes
+		is_ai = yes
+		gdp_minority_merchant_candidate_trigger = yes
+	}
+	events = {
+		gdp_merchant.4002
 	}
 }
 
@@ -2749,7 +3131,7 @@ on_yearly_events = {
 		
 		# Warcraft
 		# 1000 = fp1_jomsvikings.0011	# FP1 - Jomsvikings terrorise their neighbours
-		
+
 		#Relationship Upgrade Events
 		75 = relation_upgrade.0001
 		75 = relation_upgrade.1001
@@ -2823,7 +3205,6 @@ on_yearly_events = {
 		100 = vassal.2001 # Vassal wants liege to educate their child
 		100 = vassal.2101 # No feast in a while, vassal requests it
 		200 = vassal.2201 # You lend money from a vassal
-		400 = vassal.2205 # Vassal reminds you of the money you owe them
 		100 = vassal.2301 # Highly skilled vassal progresses development in province
 		100 = vassal.2401 # Vassal wants gold, offers territory/better Vassal Contract
 		100 = vassal.2451 # Vassal wants better contract, offers territory/gold
@@ -2988,7 +3369,7 @@ on_yearly_events = {
 
 		#Trait Events
 		100 = trait_specific.8501 # Someone mocks your lisp
-		
+
 		# Warcraft
 		## FP2 - Fate of Iberia Events
 		#180 = fp2_yearly.2020	# Horchata colonialism event
@@ -3205,9 +3586,9 @@ on_yearly_events = {
 
 		100 = bp2_yearly.2000 # You (a kid) learn about your house founder and can gain one of their traits (or the opposite)
 		100 = bp2_yearly.2001 # You (a kid) learn about an ancestor and can gain one of their traits (or the opposite)
-		100 = bp2_yearly.2100 # Build something with another child 
+		100 = bp2_yearly.2100 # Build something with another child
 		# The following are upweighted for non-ai characters because we don't want the ai to start getting these traits at an inordinate rate
-		10 = bp2_yearly.2110 # Gain Humble or Arrogant 
+		10 = bp2_yearly.2110 # Gain Humble or Arrogant
 		10 = bp2_yearly.2120 # Gain Temperate or Gluttonous
 		10 = bp2_yearly.2130 # Gain Generous or Greedy
 		10 = bp2_yearly.2140 # Gain Honest or Deceitful
@@ -3235,7 +3616,7 @@ on_yearly_events = {
 		100 = bp2_yearly.7000 # Wet nurse has a disease and can pass it down to a child
 		100 = bp2_yearly.7001 # Spouse is jealous about wet nurse
 		100 = bp2_yearly.7002 # Court Chaplain informs You that your marraige is incestuous, due to you having same wet nurse as your spouse
-		10 = bp2_yearly.7003 # Wet Nurse informs you about first words of your child 
+		10 = bp2_yearly.7003 # Wet Nurse informs you about first words of your child
 		10 = bp2_yearly.7004 # Wet Nurse informs you about first steps of your child
 		10 = bp2_yearly.7005 # Wet Nurse informs you about first fallen teeth of your child
 		10 = bp2_yearly.7006 # Wet Nurse informs you about first independent dress up of your child
@@ -3485,11 +3866,45 @@ on_yearly_events = {
 		1200 = elder_events.1500 # Faltering heart - Chance to kill your spouse if you're young and they are old
 		1600 = elder_events.1600 # Faltering heart/Fragile bones/Infirm - Lose athletic
 
+		# GDP - Merchant Events
+		300 = gdp_merchant.0010 #Associate asks to be adopted
+		300 = gdp_merchant.0020 #Associates struggle for empty/ineffectual Partner position
+		300 = gdp_merchant.1100 # Merchant overcrowded
+		300 = gdp_merchant.0025 # Artisan Purpose Recruitment Opportunity
+		300 = gdp_merchant.0030 # Creditor Purpose Recruitment Opportunity
+		300 = gdp_merchant.0035 # Caravaneer Purpose Recruitment Opportunity
+		300 = gdp_merchant.3000 # Translator court position boon
+		300 = gdp_merchant.3010 # Fixer court position boon
+		300 = gdp_merchant.3020 # Bailiff court position boon
+		300 = gdp_merchant.3030 # Market Agent court position boon
+		300 = gdp_merchant.3040 # Antiquarian court position boon
+		# 300 = gdp_merchant.4000 # Warcraft - hidden: real-world religious text (desc names Confucius; world_asia_china is Pandaria in GoA)
+		300 = gdp_merchant.4010 # You're a Merchant in China/Korea who hasn't taken the exam
+		300 = gdp_merchant.4030 # You're a Merchant outside of the Silk Road hearing about it
+
+		# GDP - Republic Events
+		300 = yearly_republic.1001 #Spouse ask you to stop working late and come to bed.
+		300 = yearly_republic.1002 #Spouse's bad opinion of you cause friction with her house. 
+		300 = yearly_republic.1003 #Young relative has been in a fight that might cause friction with another house.
+		300 = yearly_republic.1005 #The masses have grown tired of the feud between two houses and demand change. 
+		300 = yearly_republic.1008 # A patrician has hired a bandit for ill-deeds.
+		300 = yearly_republic.1009 # A spouse has set up a salon to spy on her peers.
+		300 = yearly_republic.1010 # An ambassador will report secrets in the palace and you can spy on them from the roof.
+		300 = yearly_republic.1011 # A summons from the council gives opportunity to shirk your duties.
+		10000 = yearly_republic.1012 #Doge's procession (Once Per life. Blocked by Character Flag)
+		1000 = yearly_republic.1013 #Marriage to the sea (Once Per life. Blocked by Character Flag)
+		300 = yearly_republic.1014 #Patrician with the same house ambition meet to align their interests.
+		300 = yearly_republic.1015 #A patrician offers to sell you their vote at the next assembly
+		300 = yearly_republic.1016 #You get the chance to threaten a patrician to have them give you their next vote.
+		300 = yearly_republic.1017 #Three wise patricians have gathered for a debate. Influence them for the next vote using logic and reason!
+		400 = yearly_republic.1018 #Get an artifact from a friend.
+		300 = yearly_republic.1019 #Get some trade category experience.
+		300 = yearly_republic.1020 #Get a modifier from a friendly house.
+
 		# BFJ
 		#300 = blotsven.0001 # Blot-Sven starter event, gives you a chance at getting a claim for the kingdom of Sweden.
 
 		# PAM - Christian Rulers Events
-		100 = pam_religious_artifact_events.0001 # Courtier asks for sponsoring for making a religious artifact
 		100 = pam_theocratic_ruler_events.0001 # Theocratic ruler: ecclesiastical subordinate brings news of a noble bequest
 		100 = pam_theocratic_ruler_events.0002 # Prince-bishop: neighbouring unreformed ruler passes through / visits court
 		100 = pam_theocratic_ruler_events.0003 # Marshal/steward council after war or raids: alliance, levies, or relief
@@ -3502,8 +3917,12 @@ on_yearly_events = {
 		100 = pam_theocratic_ruler_events.0010 # Theocratic ruler: proven warrior and pilgrim; marshal and chaplain counsel sword or crozier
 		100 = pam_theocratic_ruler_events.0011 # Theocratic ruler: landed subject seeks church burial for fallen crusader kinsman
 		100 = pam_theocratic_ruler_events.0013 # Theocratic ruler: angelic voice at mass; recruit for choir, seduce, or reject worldly song
-		50 = pam_theocratic_ruler_events.0014 # Theocratic ruler: neighbouring convert urges adopting foreign core tenets at sermon
+		50 = pam_theocratic_ruler_events.0014 # Theocratic ruler: neighboring convert urges adopting foreign core tenets at sermon
 		50 = pam_theocratic_ruler_events.0015 # Theocratic ruler: prayer hearing with top two succession candidates
+		50 = pam_theocratic_ruler_events.0016 # Theocratic ruler: two religious subordinates discuss faith over bread
+		50 = pam_theocratic_ruler_events.0017 # Theocratic ruler: head of faith or rite notices ambitious church guidance
+		50 = pam_theocratic_ruler_events.0018 # Theocratic ruler: bishop spends more time with mayors and merchants than at Mass
+		50 = pam_theocratic_ruler_events.0019 # Theocratic ruler: liege and religious superior despise each other
 
 		# PAM Flavor Events
 		50 = pam_generic_events.0001 # Gain Religious Scholar

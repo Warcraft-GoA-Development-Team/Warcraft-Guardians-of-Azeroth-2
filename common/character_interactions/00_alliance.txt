@@ -23,6 +23,20 @@
 	greeting = positive
 	notification_text = CALL_ALLY_NOTIFICATION
 
+	cost = {
+		prestige = {
+			value = 0
+			if = {
+				limit = {
+					scope:recipient = {
+						gdp_callable_only_through_trade_league_trigger = { ACTOR = scope:actor }
+					}
+				}
+				add = medium_prestige_value
+			}
+		}
+	}
+
 	is_available = {
 		is_at_war = yes
 	}
@@ -30,15 +44,11 @@
 	is_shown = {
 		scope:actor = {
 			trigger_if = { # Avoid calling Adventurers without armies or landed rulers who have been devastated
-				limit = {
-					is_ai = yes
-				}
+				limit = { is_ai = yes }
 				scope:recipient.current_military_strength >= 100
 			}
 			trigger_if = {
-				limit = {
-					liege = scope:recipient # The recipient is actor's liege
-				}
+				limit = { liege = scope:recipient } # The recipient is actor's liege
 				subject_contract_has_flag = vassal_contract_liege_forced_war_override
 			}
 			trigger_if = {
@@ -50,6 +60,13 @@
 				}
 				has_realm_law_flag = can_call_tributaries_for_piety
 				piety >= 50
+			}
+			NAND = { #If you can call them as a House Member then do that
+				house ?= scope:recipient.house # Required by that interaction's is_shown, and far cheaper than building it
+				is_character_interaction_valid = {
+					recipient = scope:recipient
+					interaction = call_house_member_to_war_interaction
+				}
 			}
 		}
 		scope:recipient = {
@@ -76,6 +93,24 @@
 						has_realm_law_flag = can_call_tributaries_for_piety
 					}
 				}
+				AND = {
+					gg_first_and_second_are_same_side_trigger = { FIRST = scope:actor SECOND = scope:recipient }
+					scope:actor = {
+						any_character_war = {
+							save_temporary_scope_as = war_check
+							gg_first_and_second_are_opposite_sides_trigger = { FIRST = scope:war_check.primary_attacker SECOND = scope:war_check.primary_defender }
+						}
+					}
+				}
+				AND = {
+					gdp_callable_only_through_trade_league_trigger = { ACTOR = scope:actor }
+					scope:actor = {
+						any_character_war = {
+							is_war_leader = scope:actor
+							gdp_is_trade_league_war_trigger = yes
+						}
+					}
+				}
 				# Warcraft
 				AND = {
 					is_in_any_coalition_trigger = yes 
@@ -86,14 +121,6 @@
 							this = scope:actor 
 						}
 					}
-				}
-			}
-		}
-		scope:actor = { #If you can call them as a House Member then do that
-			NOT = {
-				is_character_interaction_valid = {
-					recipient = scope:recipient
-					interaction = call_house_member_to_war_interaction
 				}
 			}
 		}
@@ -198,10 +225,8 @@
 
 
 	is_valid_showing_failures_only = {
-
 		scope:recipient = {
 			is_ruler = yes
-
 			# Only rulers of a high enough rank may call a hegemon into wars
 			custom_tooltip = {
 				text = too_low_rank_to_call_hegemon
@@ -301,6 +326,19 @@
 			}
 		}
 
+		# Trade League members who are not otherwise callable only join Trade League wars
+		trigger_if = {
+			limit = {
+				scope:recipient = {
+					gdp_callable_only_through_trade_league_trigger = { ACTOR = scope:actor }
+				}
+			}
+			custom_tooltip = {
+				text = call_ally_interaction.tt.trade_league_war_only
+				scope:target = { gdp_is_trade_league_war_trigger = yes }
+			}
+		}
+
 		# You cannot call a suzerain against their own tributary
 		trigger_if = {
 			limit = {
@@ -343,6 +381,35 @@
 		}
 		trigger_else = {}
 
+		#Same side in the Guelphs & Ghibellines
+		trigger_if = {
+			limit = { 
+				scope:actor = { 
+					OR = {
+						this = scope:target.casus_belli.primary_attacker
+						this = scope:target.casus_belli.primary_defender
+					}
+				}
+				gg_first_and_second_are_opposite_sides_trigger = { FIRST = scope:target.casus_belli.primary_attacker SECOND = scope:target.casus_belli.primary_defender }	
+			}
+			custom_tooltip = {
+				text = call_ally_interaction.tt.no_calling_same_gg_side_to_war
+				OR = {
+					AND = {
+						scope:actor = scope:target.casus_belli.primary_attacker
+						NOT = { 
+							gg_first_and_second_are_same_side_trigger = { FIRST = scope:target.casus_belli.primary_defender SECOND = scope:recipient }
+						}
+					}
+					AND = {
+						scope:actor = scope:target.casus_belli.primary_defender
+						NOT = { 
+							gg_first_and_second_are_same_side_trigger = { FIRST = scope:target.casus_belli.primary_attacker SECOND = scope:recipient }
+						}
+					}
+				}
+			}
+		}
 		# Warcraft
 		scope:target = { can_call_in_civil_war_trigger = { CALLER = scope:actor ALLY = scope:recipient } }
 		# Warcraft
@@ -512,9 +579,9 @@
 						remove_relation_blood_brother = scope:actor
 					}
 					scope:actor = {
-						set_relation_rival = {
-							target = scope:recipient
-							reason = rival_blood_brother_refused_call_reason
+						set_relation_rival_effect = {
+							TARGET = scope:recipient
+							REASON = rival_blood_brother_refused_call_reason
 						}
 					}
 				}
@@ -741,6 +808,14 @@
 			add = 50
 			scope:target.casus_belli.primary_defender = scope:actor
 			desc = DEFENSIVE_WAR_REASON
+		}
+
+		modifier = {
+			add = 30
+			desc = binding_oaths_call_to_arms_reason
+			scope:recipient = {
+				culture = { has_cultural_parameter = binding_oaths_word_is_trusted }
+			}
 		}
 
 		modifier = { # Same language
@@ -1023,6 +1098,16 @@
 		}
 
 		modifier = {
+			add = 50
+			scope:target = { gdp_is_trade_league_war_trigger = yes }
+			scope:recipient = {
+				gdp_is_trade_league_member_trigger = yes
+				scope:actor.confederation ?= confederation
+			}
+			desc = trade_league_war_call_to_arms_reason
+		}
+
+		modifier = {
 			add = 200
 			scope:actor = {
 				is_tributary_of = scope:recipient
@@ -1031,8 +1116,30 @@
 			desc = MANDALA_GUARANTEE_REASON
 		}
 
-		#fp3_struggle_resist_allied_wars_modifier = yes
+		modifier = {
+			scope:actor = {
+				is_confederation_member = yes
+				confederation.confederation_type ?= confederation_type:lombard_league
+				NOT = {
+					scope:target = {
+						primary_defender = scope:actor
+						OR = {
+							AND = {
+								exists = title:e_hre.holder
+								primary_attacker = title:e_hre.holder
+							}
+							primary_attacker = { has_variable = ghibelline_leader }
+						}
+					}
+				}
+			}
+			scope:recipient = { is_member_of_confederation = scope:actor.confederation }
+			add = -200
+			desc = GG_WAR_IS_IRRELEVANT_TO_LL
+		}
 
+		#fp3_struggle_resist_allied_wars_modifier = yes
+		
 		# Warcraft
 		scourge_interaction_modifiers = yes
 		# Warcraft
@@ -1175,6 +1282,11 @@ negotiate_alliance_interaction = {
 				scope:actor = { is_ai = no }
 			}
 			is_ruler = yes
+			scope:recipient = {
+				is_ruler = yes
+				this != scope:puppet_or_actor
+				NOT = { is_allied_to = scope:puppet_or_actor }
+			}
 			#childhood friendship with hostage event, where they swear to be friends forever
 			OR = {
 				is_any_family_relation_or_spouse_trigger = { CHARACTER = scope:recipient }
@@ -1208,11 +1320,6 @@ negotiate_alliance_interaction = {
 				}
 			}
 		}
-		scope:recipient = {
-			this != scope:puppet_or_actor
-			NOT = { is_allied_to = scope:puppet_or_actor }
-			is_ruler = yes
-		}
 	}
 
 	is_valid_showing_failures_only = {
@@ -1230,7 +1337,10 @@ negotiate_alliance_interaction = {
 			highest_held_title_tier < tier_hegemony
 			OR = {
 				#Ruler has the defensive negotiations perk
-				has_perk = defensive_negotiations_perk
+				AND = {
+					has_perk = defensive_negotiations_perk
+					NOT = { government_has_flag = government_is_merchant }
+				}
 				#Ruler is married to other ruler.
 				is_spouse_of = scope:recipient
 				#Ruler is relative of other ruler
@@ -1595,7 +1705,10 @@ negotiate_alliance_interaction = {
 			}
 			else_if = {
 				limit = {
-					scope:puppet_or_actor = { has_perk = defensive_negotiations_perk }
+					scope:puppet_or_actor = {
+						has_perk = defensive_negotiations_perk
+						NOT = { government_has_flag = government_is_merchant }
+					}
 				}
 				scope:puppet_or_actor = {
 					create_alliance = {
@@ -1639,7 +1752,7 @@ negotiate_alliance_interaction = {
 			}
 		}
 
-		add_clan_unity_interaction_effect = {
+		add_house_unity_interaction_effect = {
 			CHARACTER = scope:puppet_or_actor
 			TARGET = scope:recipient
 			VALUE = minor_unity_gain
@@ -1659,7 +1772,7 @@ negotiate_alliance_interaction = {
 			}
 		}
 
-		add_clan_unity_interaction_effect = {
+		add_house_unity_interaction_effect = {
 			CHARACTER = scope:puppet_or_actor
 			TARGET = scope:recipient
 			VALUE = minor_unity_loss
@@ -1679,12 +1792,6 @@ negotiate_alliance_interaction = {
 	ai_accept = {
 		base = 0
 
-		negotiate_alliance_interaction_ai_acceptance = yes
-		# Warcraft
-		master_thrall_modifier = yes
-		# End Warcraft
-
-
 		# Tier Difference 	(+/-)
 		# Inheritance 		(+)
 		# Opinion 			(+/-)
@@ -1697,6 +1804,8 @@ negotiate_alliance_interaction = {
 		# Same House (+)
 		# Declared war opinion
 		# Actor is at war penalty
+
+		common_ai_accept_alliance_modifiers = yes
 
 		modifier = {
 			add = 20
@@ -1727,30 +1836,6 @@ negotiate_alliance_interaction = {
 			desc = DISTANT_FAMILY_CONNECTION_REASON
 		}
 
-		# Warcraft
-		negotiate_alliance_tier_modifiers = yes
-		negotiate_alliance_modifiers = yes
-
-		# Warcraft
-		scourge_interaction_modifiers = yes
-		modifier = {
-			scope:recipient = {
-				has_relation_lover = scope:puppet_or_actor
-			}
-			add = {
-				value = 25
-			}
-			desc = WE_ARE_LOVERS
-		}
-		modifier = {
-			scope:recipient = {
-				has_relation_friend = scope:puppet_or_actor
-			}
-			add = {
-				value = 25
-			}
-			desc = WE_ARE_FRIENDS
-		}
 		modifier = {
 			scope:recipient = {
 				is_heir_of = scope:puppet_or_actor
@@ -1772,6 +1857,81 @@ negotiate_alliance_interaction = {
 			}
 			desc = IS_HEIR_REASON
 		}
+
+		modifier = { # A Recipient is more likely to agree to an alliance requested by his liege.
+			add = 20
+			scope:recipient = {
+				target_is_liege_or_above = scope:actor
+			}
+			desc = LIEGE_REASON
+		}
+
+		# Recipient is a Claimant to Actor's titles.
+		modifier = {
+			scope:recipient = {
+				any_claim = {
+					holder = scope:actor
+				}
+				NOR = {
+					is_heir_of = scope:actor
+					ai_greed <= -25
+				}
+			}
+			add = {
+				value = -50
+				if = {
+					limit = {
+						scope:recipient.ai_greed >= 25
+					}
+					add = ai_greed
+				}
+				if = {
+					limit = {
+						scope:recipient.house != scope:actor.house
+					}
+					multiply = 2
+				}
+			}
+			desc = IS_CLAIMANT_TO_ACTORS_TITLES
+		}
+		#Actor has claims on recipient's titles.
+		modifier = {
+			scope:actor = {
+				any_claim = {
+					holder = scope:recipient
+				}
+			}
+			add = 25
+			desc = IS_CLAIMANT_TO_RECIPIENT_TITLES
+		}
+		modifier = {
+			scope:recipient = {
+				NOT = {
+					any_claim = {
+						holder = scope:actor
+					}
+				}
+			}
+			scope:recipient.house = scope:actor.house
+			add = 15
+			desc = IS_SAME_HOUSE_REASON
+		}
+
+		# The AI doesn't want to form alliances with AI vassals within its capital duchy, so it can revoke them
+		modifier = {
+			scope:actor = {
+				is_ai = yes
+				is_vassal_or_below_of = scope:recipient
+				any_held_title = {
+					title_tier = county
+					de_jure_liege = scope:actor.primary_title.title_capital_county.de_jure_liege
+				}
+			}
+			scope:recipient = {
+				is_ai = yes
+			}
+			add = -5000
+		}
 		modifier = {
 			add = 20
 			desc = FAMILY_BLOOD_BROTHERHOOD_REASON
@@ -1781,11 +1941,6 @@ negotiate_alliance_interaction = {
 					target = scope:recipient
 				}
 			}
-		}
-
-		# Unity modifiers
-		evaluate_action_increasing_house_unity = {
-			VALUE = 100
 		}
 
 		#fp3_struggle_resist_allied_wars_modifier = yes
@@ -1856,6 +2011,14 @@ negotiate_alliance_interaction = {
 		}
 
 		modifier = {
+			add = 25
+			desc = binding_oaths_alliance_accept_reason
+			scope:puppet_or_actor = {
+				culture = { has_cultural_parameter = binding_oaths_word_is_trusted }
+			}
+		}
+
+		modifier = {
 			add = 10
 			desc = pam_praised_hunting_alliance_accept_reason
 			scope:recipient = {
@@ -1863,6 +2026,20 @@ negotiate_alliance_interaction = {
 				var:pam_praised_hunting_alliance_var = scope:puppet_or_actor
 			}
 		}
+
+		# House blocs
+		house_bloc_alliance_modifiers = {
+			INVITER = scope:puppet_or_actor
+			JOINER = scope:recipient
+			POWER_DIVISOR = 1000
+		}
+		# Warcraft
+		master_thrall_modifier = yes
+		# Warcraft
+		negotiate_alliance_tier_modifiers = yes
+		negotiate_alliance_modifiers = yes
+		# Warcraft
+		scourge_interaction_modifiers = yes
 		# Warcraft
 		modifier = {
 			desc = THUNDER_KING_REASON
@@ -1875,6 +2052,7 @@ negotiate_alliance_interaction = {
 				}
 			}
 		}
+		# End Warcraft
 	}
 
 	ai_targets = {
@@ -1934,6 +2112,12 @@ negotiate_alliance_interaction = {
 			VALUE = 100
 		}
 
+		house_bloc_alliance_modifiers = { # reversed
+			JOINER = scope:puppet_or_actor
+			INVITER = scope:recipient
+			POWER_DIVISOR = 500
+		}
+
 		modifier = { # The AI shouldn't propose to their Lieges
 			factor = 0
 			is_liege_or_above_of = scope:recipient
@@ -1977,6 +2161,7 @@ perk_alliance_interaction = {
 	is_shown = {
 		scope:puppet_or_actor ?= {
 			has_perk = defensive_negotiations_perk
+			NOT = { government_has_flag = government_is_merchant }
 			is_landless_adventurer = no
 			NOR = {
 				government_has_flag = government_is_herder
@@ -2146,7 +2331,7 @@ perk_alliance_interaction = {
 			}
 		}
 
-		add_clan_unity_interaction_effect = {
+		add_house_unity_interaction_effect = {
 			CHARACTER = scope:puppet_or_actor
 			TARGET = scope:recipient
 			VALUE = medium_unity_gain
@@ -2166,7 +2351,7 @@ perk_alliance_interaction = {
 			}
 		}
 
-		add_clan_unity_interaction_effect = {
+		add_house_unity_interaction_effect = {
 			CHARACTER = scope:puppet_or_actor
 			TARGET = scope:recipient
 			VALUE = minor_unity_loss
@@ -2187,15 +2372,105 @@ perk_alliance_interaction = {
 	ai_accept = { # Similar to Negotiate Alliance, but without modifiers for Liege, being an heir, etc.
 		base = -25
 
-		negotiate_alliance_interaction_ai_acceptance = yes
+		common_ai_accept_alliance_modifiers = yes
+
+		modifier = { # A Recipient is more likely to agree to an alliance requested by his liege.
+			add = 20
+			scope:recipient = {
+				target_is_liege_or_above = scope:actor
+			}
+			desc = LIEGE_REASON
+		}
+
+		# Recipient is a Claimant to Actor's titles.
+		modifier = {
+			scope:recipient = {
+				any_claim = {
+					holder = scope:actor
+				}
+				NOR = {
+					is_heir_of = scope:actor
+					ai_greed <= -25
+				}
+			}
+			add = {
+				value = -50
+				if = {
+					limit = {
+						scope:recipient.ai_greed >= 25
+					}
+					add = ai_greed
+				}
+				if = {
+					limit = {
+						scope:recipient.house != scope:actor.house
+					}
+					multiply = 2
+				}
+			}
+			desc = IS_CLAIMANT_TO_ACTORS_TITLES
+		}
+		
+		#Actor has claims on recipient's titles.
+		modifier = {
+			scope:actor = {
+				any_claim = {
+					holder = scope:recipient
+				}
+			}
+			add = 25
+			desc = IS_CLAIMANT_TO_RECIPIENT_TITLES
+		}
+		modifier = {
+			scope:recipient = {
+				NOT = {
+					any_claim = {
+						holder = scope:actor
+					}
+				}
+			}
+			scope:recipient.house = scope:actor.house
+			add = 15
+			desc = IS_SAME_HOUSE_REASON
+		}
+
+		# The AI doesn't want to form alliances with AI vassals within its capital duchy, so it can revoke them
+		modifier = {
+			scope:actor = {
+				is_ai = yes
+				is_vassal_or_below_of = scope:recipient
+				any_held_title = {
+					title_tier = county
+					de_jure_liege = scope:actor.primary_title.title_capital_county.de_jure_liege
+				}
+			}
+			scope:recipient = {
+				is_ai = yes
+			}
+			add = -5000
+		}
+
+		# INFLUENCE
+		modifier = {
+			desc = INFLUENCE_REASON
+			scope:influence = yes
+			add = {
+				value = 10
+				multiply = scope:actor.influence_level
+				min = 5
+			}
+		}
+
+		# House blocs
+		house_bloc_alliance_modifiers = {
+			INVITER = scope:puppet_or_actor
+			JOINER = scope:recipient
+			POWER_DIVISOR = 1000
+		}
+		
 		# Warcraft
 		master_thrall_modifier = yes
 		# End Warcraft
-
-		# Unity modifiers
-		evaluate_action_increasing_house_unity = {
-			VALUE = 10
-		}
 	}
 
 	ai_targets = {
@@ -2222,6 +2497,12 @@ perk_alliance_interaction = {
 		# Unity modifiers
 		evaluate_action_increasing_house_unity = {
 			VALUE = 100
+		}
+
+		house_bloc_alliance_modifiers = { # reversed
+			JOINER = scope:puppet_or_actor
+			INVITER = scope:recipient
+			POWER_DIVISOR = 500
 		}
 
 		modifier = { # Don't disturb the player with pointless asks
@@ -2278,7 +2559,6 @@ join_war_interaction = {
 	}
 
 	is_valid_showing_failures_only = {
-
 		# recipient is not in (any) war against your liege(s) or suzerain(s)
 		trigger_if = {
 			limit = { exists = scope:actor.liege }
@@ -2287,9 +2567,7 @@ join_war_interaction = {
 				subject = scope:recipient
 				scope:actor = {
 					NOT = {
-						any_liege_or_above = {
-							is_at_war_with = scope:recipient
-						}
+						any_liege_or_above = { is_at_war_with = scope:recipient }
 					}
 				}
 			}
@@ -2301,20 +2579,30 @@ join_war_interaction = {
 		# special exception for liege trying to put down his vassal's peasant revolt
 		trigger_if = {
 			limit = {
-				scope:actor = {
-					target_is_vassal_or_below = scope:recipient
-				}
+				scope:actor = { target_is_vassal_or_below = scope:recipient }
 			}
 			custom_description = {
 				text = join_war_interaction_recipient_not_fighting_peasant_faction
 				subject = scope:recipient
 				scope:recipient = {
-					any_war_enemy = {
-						is_leading_faction_type = peasant_faction
-					}
+					any_war_enemy = { is_leading_faction_type = peasant_faction }
 				}
 			}
 		}
+		#Same side in the Guelphs & Ghibellines
+		#trigger_else_if = {
+		#	limit = { 
+		#		scope:actor = { is_ai = no }
+		#		gg_first_and_second_are_same_side_trigger = { FIRST = scope:actor SECOND = scope:recipient }
+		#		scope:recipient = {
+		#			any_character_war = {
+		#				save_temporary_scope_as = war_check
+		#				gg_first_and_second_are_opposite_sides_trigger = { FIRST = scope:war_check.primary_attacker SECOND = scope:war_check.primary_defender }
+		#			}
+		#		}
+		#	}
+		#	always = yes
+		#}
 		# antipope wars
 		# trigger_else_if = {
 		# 	limit = {
@@ -2343,13 +2631,11 @@ join_war_interaction = {
 				limit = {
 					scope:actor = { has_government = landless_adventurer_government }
 				}
-				# bypass the requirements, unless you were invloved in a war and decided to leave it
+				# bypass the requirements, unless you were involved in a war and decided to leave it
 				scope:recipient = {
 					trigger_if = {
 						limit = {
-							any_character_war = {
-								has_variable_list = left_voluntarily
-							}
+							any_character_war = { has_variable_list = left_voluntarily }
 						}
 						custom_tooltip = {
 							text = laamp_war_change_sides_interaction.left_voluntarily
@@ -2444,32 +2730,24 @@ join_war_interaction = {
 			# suzerains can always join their tributaries' defensive wars
 			trigger_else_if = {
 				limit = {
-					scope:recipient = {
-						is_tributary_of_suzerain_or_above = scope:actor
-					}
+					scope:recipient = { is_tributary_of_suzerain_or_above = scope:actor }
 				}
 				custom_tooltip = {
 					text = join_war_interaction_recipient_tributary_no_defensive_war
 					scope:recipient = {
-						any_character_war = {
-							primary_defender = scope:recipient
-						}
+						any_character_war = { primary_defender = scope:recipient }
 					}
 				}
 			}
 			# tributaries can always offer to join their direct suzerains' defensive wars
 			trigger_else_if = {
 				limit = {
-					scope:actor = {
-						is_tributary_of = scope:recipient
-					}
+					scope:actor = { is_tributary_of = scope:recipient }
 				}
 				custom_tooltip = {
 					text = join_war_interaction_recipient_tributary_no_defensive_war
 					scope:recipient = {
-						any_character_war = {
-							primary_defender = scope:recipient
-						}
+						any_character_war = { primary_defender = scope:recipient }
 					}
 				}
 			}
@@ -2479,21 +2757,16 @@ join_war_interaction = {
 				custom_description = {
 					text = join_war_interaction_recipient_not_ally
 					subject = scope:recipient
-					scope:recipient = {
-						is_allied_to = scope:actor
-					}
+					scope:recipient = { is_allied_to = scope:actor }
 				}
 			}
 		}
-
 		# recipient is liege
 		trigger_else = {
 			custom_description = {
 				text = join_war_interaction_recipient_not_liege
 				subject = scope:recipient
-				scope:actor = {
-					target_is_liege_or_above = scope:recipient
-				}
+				scope:actor = { target_is_liege_or_above = scope:recipient }
 			}
 		}
 
@@ -2523,7 +2796,6 @@ join_war_interaction = {
 
 	can_be_picked = {
 		scope:target ?= {
-
 			# recipient is war leader
 			is_war_leader = scope:recipient
 
@@ -2665,6 +2937,15 @@ join_war_interaction = {
 				}
 				always = yes
 			}
+			#Same side in the Guelphs & Ghibellines
+			#trigger_else_if = {
+			#	limit = { 
+			#		scope:actor = { is_ai = no }
+			#		gg_first_and_second_are_same_side_trigger = { FIRST = scope:actor SECOND = scope:recipient }
+			#		gg_first_and_second_are_opposite_sides_trigger = { FIRST = scope:target.primary_attacker SECOND = scope:target.primary_defender }
+			#	}
+			#	always = yes
+			#}
 			# Warcraft
 			trigger_else_if = {
 				limit = {
@@ -2693,13 +2974,13 @@ join_war_interaction = {
 			#Confederation members can choose to join each others' offensive wars
 			trigger_else_if = {
 				limit = {
-					scope:actor = { NOT = { is_allied_to = scope:recipient } }
+					scope:actor = { 
+						NOT = { is_allied_to = scope:recipient }
+					}
 					exists = scope:recipient.confederation
 					primary_attacker = scope:recipient
 				}
-				scope:actor = {
-					is_member_of_confederation = scope:recipient.confederation
-				}
+				scope:actor = { is_member_of_confederation = scope:recipient.confederation }
 			}
 			# ...otherwise, recipient must be an ally...
 			trigger_else_if = {
@@ -2717,9 +2998,7 @@ join_war_interaction = {
 				custom_description = {
 					text = join_war_interaction_recipient_not_ally
 					subject = scope:recipient
-					scope:actor = {
-						is_allied_to = scope:recipient
-					}
+					scope:actor = { is_allied_to = scope:recipient }
 				}
 				trigger_if = {
 					limit = {
@@ -2733,9 +3012,7 @@ join_war_interaction = {
 						text = join_war_interaction_recipient_not_fighting_peasant_faction
 						subject = scope:recipient
 						primary_defender = scope:recipient
-						primary_attacker = {
-							is_leading_faction_type = peasant_faction
-						}
+						primary_attacker = { is_leading_faction_type = peasant_faction }
 					}
 				}
 			}
@@ -2750,9 +3027,7 @@ join_war_interaction = {
 				custom_description = {
 					text = join_war_interaction_recipient_not_liege
 					subject = scope:recipient
-					scope:actor = {
-						target_is_liege_or_above = scope:recipient
-					}
+					scope:actor = { target_is_liege_or_above = scope:recipient }
 				}
 			}
 			# making the default behavior explicit if no other trigger_(else_)ifs are valid
@@ -2911,7 +3186,7 @@ join_war_interaction = {
 					}
 				}
 			}
-			add_clan_unity_interaction_effect = {
+			add_house_unity_interaction_effect = {
 				CHARACTER = scope:actor
 				TARGET = scope:recipient
 				VALUE = medium_unity_gain
@@ -3105,12 +3380,10 @@ join_vassal_war_interaction = {
 				scope:target = {
 					primary_defender = scope:recipient
 					scope:recipient.house = scope:actor.house
-					primary_attacker = {
-						house != scope:actor.house
-					}
+					primary_attacker = { house != scope:actor.house }
 				}
 			}
-			add_clan_unity_interaction_effect = {
+			add_house_unity_interaction_effect = {
 				CHARACTER = scope:actor
 				TARGET = scope:recipient
 				VALUE = medium_unity_gain
@@ -3183,9 +3456,7 @@ join_vassal_war_interaction = {
 			NOR = {
 				scope:target ?= {
 					casus_belli = {
-						any_target_title = {
-							tier >= tier_kingdom
-						}
+						any_target_title = { tier >= tier_kingdom }
 					}
 				}
 				any_in_list = {
@@ -3225,20 +3496,47 @@ join_vassal_war_interaction = {
 				is_liege_or_above_of = scope:recipient
 			}
 			OR = {
-				scope:attacker ?= {
-					current_military_strength < scope:recipient.current_military_strength
-				}
-				scope:target ?= {
-					primary_attacker.current_military_strength < scope:recipient.current_military_strength
-				}
+				scope:attacker ?= { current_military_strength < scope:recipient.current_military_strength }
+				scope:target ?= { primary_attacker.current_military_strength < scope:recipient.current_military_strength }
 			}
 			add = -100
 			desc = war_aid_vassal_can_fend_the_attacker_alone
 		}
+		#Defend a fellow GG against a belligerent GG opponent
+		#modifier = {
+		#	scope:actor = { 
+		#		is_ai = yes
+		#		OR = {
+		#			AND = {
+		#				is_ghibelline_trigger = yes
+		#				scope:recipient = { is_ghibelline_trigger = yes }
+		#			}
+		#			AND = {
+		#				is_guelph_trigger = yes
+		#				scope:recipient = { is_guelph_trigger = yes }
+		#			}
+		#		}
+		#	}
+		#	trigger_if = {
+		#		limit = { exists = scope:target }
+		#		scope:target ?= {
+		#			OR = {
+		#				AND = {
+		#					primary_attacker = { is_ghibelline_trigger = yes }
+		#					primary_defender = { is_guelph_trigger = yes }
+		#				}
+		#				AND = {
+		#					primary_defender = { is_ghibelline_trigger = yes }
+		#					primary_attacker = { is_guelph_trigger = yes }
+		#				}
+		#			}
+		#		}
+		#	}
+		#	add = 50
+		#	desc = war_aid_liege_is_player
+		#}
 		modifier = { # Player decides on it's own
-			scope:actor = {
-				is_ai = no
-			}
+			scope:actor = { is_ai = no }
 			add = -100
 			desc = war_aid_liege_is_player
 		}
