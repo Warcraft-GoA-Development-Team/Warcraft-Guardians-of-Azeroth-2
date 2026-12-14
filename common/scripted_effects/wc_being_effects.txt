@@ -542,6 +542,9 @@ return_to_twisting_nether_effect = {
 	custom_description = {
 		text = return_to_twisting_nether_tooltip
 
+		# The on-action can be queued. Apply the restrictions on the lethal hit.
+		wc_begin_disembodiment_effect = { STATE = in_twisting_nether }
+		save_scope_value_as = { name = wc_nether_entry_cycle value = var:wc_body_cycle }
 		trigger_event = {
 			on_action = on_demon_death
 		}
@@ -551,7 +554,14 @@ return_from_twisting_nether_effect = {
 	custom_description = {
 		text = return_from_twisting_nether_tooltip
 
-		trigger_event = { id = WCBEI.110 years = { return_to_twisting_nether_min return_to_twisting_nether_max } }
+		if = {
+			limit = { wc_can_resolve_nether_stay_trigger = yes }
+			wc_schedule_return_effect = {
+				EVENT = WCBEI.110
+				MIN = return_to_twisting_nether_min
+				MAX = return_to_twisting_nether_max
+			}
+		}
 	}
 }
 
@@ -635,4 +645,110 @@ being_notification_denial_stress_effect = {
 		}
 		zealous = major_stress_impact_gain
 	}
+}
+
+# Common lifecycle. The cycle number survives cancellation. Re-entering the
+# same state must not let an older queued event restore the new body.
+wc_advance_body_cycle_effect = {
+	if = {
+		limit = { has_variable = wc_body_cycle }
+		change_variable = { name = wc_body_cycle add = 1 }
+	}
+	else = { set_variable = { name = wc_body_cycle value = 1 } }
+}
+
+wc_enter_plane_effect = {
+	if = {
+		limit = { is_alive = yes is_out_of_material_plane_trigger = no }
+		wc_advance_body_cycle_effect = yes
+		add_trait = $STATE$
+	}
+}
+
+# Only loss of the body causes succession. Temporary travel uses wc_enter_plane_effect directly.
+wc_begin_disembodiment_effect = {
+	if = {
+		limit = { is_alive = yes is_out_of_material_plane_trigger = no }
+		# History can mark the loss before titles are initialized.
+		if = {
+			limit = { NOT = { has_character_flag = wc_disembodied } }
+			add_character_flag = wc_disembodied
+		}
+		if = {
+			limit = { is_cenarius_trigger = yes }
+			add_character_flag = wc_cenarius_fell
+		}
+		wc_enter_plane_effect = { STATE = $STATE$ }
+		# Apply the inheritance blocker before CK3 distributes titles and switches the player.
+		if = {
+			limit = { is_ruler = yes }
+			depose = yes
+		}
+	}
+}
+
+wc_finish_disembodiment_effect = {
+	remove_character_flag = wc_disembodied
+	wc_advance_body_cycle_effect = yes
+}
+
+wc_leave_plane_effect = {
+	if = {
+		limit = { has_trait = $STATE$ wc_plane_exit_paused_trigger = no }
+		remove_trait = $STATE$
+		wc_finish_disembodiment_effect = yes
+	}
+}
+
+wc_schedule_return_effect = {
+	if = {
+		limit = { NOT = { has_variable = wc_body_cycle } }
+		wc_advance_body_cycle_effect = yes
+	}
+	save_scope_value_as = { name = wc_expected_cycle value = var:wc_body_cycle }
+	trigger_event = { id = $EVENT$ years = { $MIN$ $MAX$ } }
+}
+
+# The three death wrappers set death_reason, killer (if supplied) and the
+# artifact context before reaching the original interception point.
+wc_route_recovery_effect = {
+	if = {
+		limit = { return_to_twisting_nether_trigger = yes }
+		return_to_twisting_nether_effect = yes
+		if = {
+			limit = { always = $HAS_KILLER$ exists = scope:killer }
+			random_secret = {
+				limit = {
+					secret_type = secret_murder
+					secret_target = scope:killer
+				}
+				set_variable = { name = was_banished_to_nether value = yes }
+			}
+		}
+	}
+	else_if = {
+		limit = { return_to_ardenweald_trigger = yes }
+		return_to_ardenweald_effect = yes
+	}
+}
+
+return_to_ardenweald_effect = {
+	if = {
+		limit = {
+			is_alive = yes
+			is_unavailable_in_material_world_trigger = no
+			wc_uses_ardenweald_recovery_trigger = yes
+		}
+		wc_begin_disembodiment_effect = { STATE = in_ardenweald }
+		if = {
+			limit = { is_imprisoned = yes }
+			release_from_prison = yes
+		}
+		trigger_event = WCBEI.120
+	}
+}
+
+# Reserved for a future return mechanic. No event, timer or decision invokes it.
+return_from_ardenweald_effect = {
+	wc_leave_plane_effect = { STATE = in_ardenweald }
 }

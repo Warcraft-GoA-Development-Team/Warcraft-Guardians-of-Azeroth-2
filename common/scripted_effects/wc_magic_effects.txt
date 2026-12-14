@@ -729,6 +729,13 @@ set_spell_mana_cost_variable_effect_elemental = { # not actually used in casting
 }
 
 spell_cast_effect = {
+    if = {
+        limit = { wc_spell_participants_available_trigger = yes }
+        wc_begin_available_spell_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
+    }
+}
+
+wc_begin_available_spell_effect = {
     save_scope_as = real_caster
     set_variable = {
         name = $SPELL$_cost
@@ -799,6 +806,7 @@ spell_cast_effect = {
         }
         every_in_list = {
             variable = spell_targets_list
+            limit = { is_unavailable_in_material_world_trigger = no }
             save_scope_as = new_target
             scope:real_caster = {
                 add_to_variable_list = {
@@ -1336,12 +1344,37 @@ update_spell_cooldown_effect_elemental = {
     update_spell_cooldown_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
 }
 
+wc_filter_spell_recipients_effect = {
+    # Drop only absent recipients, before validation and completion on this tick.
+    if = {
+        limit = {
+            var:$SPELL$_target_type = flag:character_list
+            has_variable_list = $SPELL$_targets_list
+        }
+        every_in_list = {
+            variable = $SPELL$_targets_list
+            limit = { is_unavailable_in_material_world_trigger = yes }
+            save_scope_as = wc_absent_target
+            prev = {
+                remove_list_variable = { name = $SPELL$_targets_list target = scope:wc_absent_target }
+            }
+        }
+    }
+}
+
 add_spell_progression_effect = {
+    wc_filter_spell_recipients_effect = { SPELL = $SPELL$ }
 
     # Cancel spell on invalidation
     if = { 
         limit = {
-            should_spell_cast_invalidate_trigger = { SPELL = $SPELL$ }
+            OR = {
+                AND = {
+                    var:$SPELL$_target_type = flag:character_list
+                    NOT = { any_in_list = { variable = $SPELL$_targets_list always = yes } }
+                }
+                should_spell_cast_invalidate_trigger = { SPELL = $SPELL$ }
+            }
         }
         debug_log_stack_trace = "CANCEL_CAST_INVALIDATED"
         debug_log_scopes = yes
@@ -2823,6 +2856,7 @@ wc_on_spell_cast_finish_effect = {
             NOT = { var:casted_recipient.army_owner = root }
             NOT = { var:casted_recipient.army_commander = root }
             var:casted_recipient.army_commander = {
+                is_unavailable_in_material_world_trigger = no
                 has_character_modifier = wc_fire_shield_modifier
                 has_perk = order_magic_tree_4_perk_6
             }
@@ -4291,6 +4325,21 @@ get_recommended_targets_list = {
                 }
             }
         }
+        # The optional eligibility filter can be off. Never recommend an absent character.
+        if = {
+            limit = { has_variable_list = recommended_targets_list }
+            every_in_list = {
+                variable = recommended_targets_list
+                limit = { is_unavailable_in_material_world_trigger = yes }
+                save_temporary_scope_as = wc_unavailable_target
+                scope:real_caster = {
+                    remove_list_variable = {
+                        name = recommended_targets_list
+                        target = scope:wc_unavailable_target
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -4954,4 +5003,11 @@ wc_add_spell_opinion_effect = {
             opinion = $OPINION$
         }
     }
+}
+
+wc_clear_reflection_effect = {
+    remove_variable = reflect_interaction
+    remove_variable = current_scheme
+    remove_variable = landed_only
+    remove_variable = true_target
 }

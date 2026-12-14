@@ -69,13 +69,23 @@ scripted_trigger fatality_default_will_die_trigger = {
 	}
 }
 
+# Only the default rules consult tribal status. Practice never kills.
+scripted_trigger wc_duel_has_fatal_rules_trigger = {
+	OR = {
+		scope:fatality = flag:always
+		AND = {
+			scope:fatality = flag:default
+			fatality_default_will_die_trigger = yes
+		}
+	}
+}
+
 # Will the duel end in the death of your opponent for any reason? 
 scripted_trigger duel_will_end_in_opponent_death_trigger = {
 	# Hard disable if fatality has been disabled.
 	NOT = { scope:fatality = flag:no }
 	OR = {
-		# The duel has default fatality enabled & validated.
-		fatality_default_will_die_trigger = yes
+		wc_duel_has_fatal_rules_trigger = yes
 		# The duel has fatality possible & your opponent is already critically wounded.
 		OR = {
 			AND = {
@@ -89,8 +99,6 @@ scripted_trigger duel_will_end_in_opponent_death_trigger = {
 				scope:sc_attacker = { has_trait = wounded_3 }
 			}
 		}
-		# Fatality has been force-enabled.
-		scope:fatality = flag:always
 	}
 }
 
@@ -98,15 +106,12 @@ scripted_trigger duel_will_end_in_my_death_trigger = {
 	# Hard disable if fatality has been disabled.
 	NOT = { scope:fatality = flag:no }
 	OR = {
-		# The duel has default fatality enabled & validated.
-		fatality_default_will_die_trigger = yes
+		wc_duel_has_fatal_rules_trigger = yes
 		# The duel has fatality possible & you are already critically wounded.
 		AND = {
 			scope:fatality = flag:possible
 			has_trait = wounded_3
 		}
-		# Fatality has been force-enabled.
-		scope:fatality = flag:always
 	}
 }
 
@@ -1879,115 +1884,38 @@ scripted_effect select_combat_options_from_pool_effect = {
 
 # Determine whether scope:sc_loser will be unharmed, wounded, or killed at the end of a duel.
 scripted_effect work_out_wounds_or_death_effect = {
-	#Fatality:Practice - no wounds, please
+	# Revalidate both participants when the last round resolves.
 	if = {
-		limit = { scope:fatality = flag:practice }
-		# No extra effect.
-	}
-	# Fatality:No = death has been disabled.
-	if = {
-		limit = { scope:fatality = flag:no }
-		scope:sc_loser = {
-			increase_wounds_no_death_effect = { REASON = duel }
-		}
-	}
-	# Fatality:Possible = death is only possible via wounds.
-	else_if = {
-		limit = { scope:fatality = flag:possible }
-		scope:sc_loser = {
-			increase_wounds_effect = { REASON = duel }
-		}
-	}
-	# Fatality:Default = death is only possible for non-tribals, and always for tribals, taking scope:sc_attacker as the instigating government.
-	else_if = {
-		limit = { scope:fatality = flag:default }
-		if = {
-			limit = { fatality_default_will_die_trigger = yes }
-			scope:sc_loser = {
-				single_combat_death_effect = yes # Warcraft
-			}
-		}
-		else_if = {
-			limit = { fatality_default_will_die_trigger = yes }
-			scope:sc_victor = {
-				demon_hunter_slays_demon_effect = yes # Warcraft
-			}
-		}
-		else_if = {
-			limit = { fatality_default_will_die_trigger = yes }
-			if = {
-				limit = {
-					scope:sc_victor = {
-						tgp_cranial_trophies_collection_trigger = yes
-					}
-				}
-				tgp_cranial_trophies_beheading_effect = {
-					KILLER = scope:sc_victor
-					DEAD = scope:sc_loser
-				}
-			}
-			scope:sc_loser = {
-				death = {
-					killer = scope:sc_victor
-					death_reason = death_duel
-				}
-			}
-		}
-		else = {
-			scope:sc_loser = {
-				increase_wounds_effect = { REASON = duel }
-			}
-		}
-	}
-	# Fatality:Always = losing is always fatal.
-	else_if = {
-		limit = { scope:fatality = flag:always }
-		scope:sc_victor = {
-			demon_hunter_slays_demon_effect = yes # Warcraft
-			if = {
-				limit = {
-					this = scope:sc_attacker
-					NOT = { has_execute_reason = scope:sc_loser }
-				}
-				add_kinslayer_trait_or_nothing_effect = { VICTIM = scope:sc_loser }
-			}
-		}
-		scope:sc_loser = {
-			single_combat_death_effect = yes # Warcraft
-		}
-	}
-	else = {
-		limit = { scope:fatality = flag:always }
-		scope:sc_victor = {
-			if = {
-				limit = {
-					this = scope:sc_attacker
-					NOT = { has_execute_reason = scope:sc_loser }
-				}
-				add_kinslayer_trait_or_nothing_effect = { VICTIM = scope:sc_loser }
-			}
+		limit = {
+			scope:sc_victor = { wc_can_receive_material_death_trigger = yes }
+			scope:sc_loser = { wc_can_receive_material_death_trigger = yes }
+			NOT = { scope:fatality = flag:practice }
 		}
 		if = {
 			limit = {
-				scope:sc_victor = {
-					tgp_cranial_trophies_collection_trigger = yes
+				OR = {
+					wc_duel_has_fatal_rules_trigger = yes
+					AND = {
+						scope:fatality = flag:possible
+						scope:sc_loser = { has_trait = wounded_3 }
+					}
 				}
 			}
-			tgp_cranial_trophies_beheading_effect = {
-				KILLER = scope:sc_victor
-				DEAD = scope:sc_loser
-			}
+			scope:sc_loser = { single_combat_death_effect = yes }
 		}
-		scope:sc_loser = {
-			death = {
-				killer = scope:sc_victor
-				death_reason = death_duel
+		else_if = {
+			limit = {
+				OR = {
+					scope:fatality = flag:no
+					scope:fatality = flag:possible
+					scope:fatality = flag:default
+				}
 			}
+			scope:sc_loser = { increase_wounds_no_death_effect = { REASON = duel } }
 		}
 	}
 }
 
-# Sort the end of combat rigmarole & clean-up.
 scripted_effect finalise_combat_results_effect = {
 	# Determine if a death rattle is applicable, and if so, set which one.
 	scope:sc_loser = {
@@ -11481,25 +11409,6 @@ single_combat.0041 = {
 			scope:sc_loser = {
 				show_as_tooltip = {
 					single_combat_death_effect = yes # Warcraft
-				}
-			}
-			if = {
-				limit = {
-					scope:sc_victor = { tgp_cranial_trophies_collection_trigger = yes }
-				}
-				show_as_tooltip = {
-					tgp_cranial_trophies_beheading_effect = {
-						KILLER = scope:sc_victor
-						DEAD = scope:sc_loser
-					}
-				}
-			}
-		}
-		else_if = {
-			limit = { duel_will_end_in_opponent_death_trigger = yes }
-			scope:sc_victor = {
-				show_as_tooltip = {
-					demon_hunter_slays_demon_effect = yes # Warcraft
 				}
 			}
 		}
