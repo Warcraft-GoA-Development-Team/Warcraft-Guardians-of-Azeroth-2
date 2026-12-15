@@ -63,9 +63,12 @@ wc_magic_spell_events.0002 = {
 # Remove Twisting Nether
 wc_magic_spell_events.0003 = {
     hidden = yes
-    trigger = { wc_can_resolve_nether_stay_trigger = yes }
+    trigger = {
+        wc_can_resolve_nether_stay_trigger = yes
+        var:wc_nether_source = flag:wc_nether_spell
+    }
     immediate = {
-        wc_leave_plane_effect = { STATE = in_twisting_nether }
+        wc_leave_living_nether_effect = { SOURCE = wc_nether_spell }
     }
 }
 
@@ -448,13 +451,11 @@ wc_magic_spell_events.1000 = {
         name = wc_magic_spell_events.1000.b
         if = {
             limit = {
-                OR = {
-                    wc_can_receive_material_death_trigger = yes
-                    AND = {
-                        scope:death_reason = flag:death_twisting_nether
-                        wc_can_resolve_nether_stay_trigger = yes
-                    }
+                trigger_if = {
+                    limit = { scope:death_reason = flag:death_twisting_nether }
+                    wc_can_choose_nether_final_trigger = yes
                 }
+                trigger_else = { wc_can_receive_material_death_trigger = yes }
             }
             if = {
                 limit = { exists = scope:killer }
@@ -954,6 +955,12 @@ wc_magic_spell_events.2100 = {
 
 # You become Voidborne, for the caster
 wc_magic_spell_events.2200 = {
+    trigger = {
+        is_alive = yes
+        wc_voidborne_cast_current_trigger = yes
+        scope:voidborne_person = { is_alive = yes is_unavailable_in_material_world_trigger = no }
+    }
+    on_trigger_fail = { wc_clear_voidborne_caster_effect = yes }
     title = wc_magic_spell_events.2200.title
     desc = wc_magic_spell_events.2200.desc
     type = character_event
@@ -980,29 +987,31 @@ wc_magic_spell_events.2200 = {
     }
 
     after = {
-        save_scope_as = wc_voidborne_caster
-        scope:voidborne_person = {
-            trigger_event = {
-                id = wc_magic_spell_events.2201
-                days = 2
+        if = {
+            limit = { wc_voidborne_cast_current_trigger = yes }
+            scope:voidborne_person = {
+                trigger_event = { id = wc_magic_spell_events.2201 days = 2 }
             }
         }
     }
 }
 
-# You are now in the twisting nether because of the voidborne
+# Delivery can race a death, a different exile or a newer cast.
 wc_magic_spell_events.2201 = {
     trigger = {
         is_alive = yes
         is_unavailable_in_material_world_trigger = no
+        exists = scope:voidborne_person
+        this = scope:voidborne_person
+        exists = scope:wc_voidborne_caster
+        scope:wc_voidborne_caster = {
+            is_alive = yes
+            wc_voidborne_cast_current_trigger = yes
+            has_character_modifier = wc_voidborne_modifier
+        }
     }
     on_trigger_fail = {
-        # The target can leave the world in the two days before delivery.
-        if = {
-            limit = { exists = scope:wc_voidborne_caster }
-            scope:wc_voidborne_caster = { trigger_event = wc_magic_spell_events.2204 }
-        }
-        else = { wc_end_voidborne_effect = yes }
+        scope:wc_voidborne_caster ?= { trigger_event = wc_magic_spell_events.2204 }
     }
     title = wc_magic_spell_events.2200.title
     desc = wc_magic_spell_events.2202.desc
@@ -1018,13 +1027,9 @@ wc_magic_spell_events.2201 = {
     }
 
     immediate = {
-        if = {
-            limit = { exists = scope:wc_voidborne_caster }
-            set_variable = { name = voidborne_tormentor value = scope:wc_voidborne_caster }
-        }
-        wc_enter_plane_effect = { STATE = in_twisting_nether }
-        save_scope_value_as = { name = wc_expected_cycle value = var:wc_body_cycle }
-        set_variable = { name = wc_voidborne_cycle value = var:wc_body_cycle }
+        set_variable = { name = voidborne_tormentor value = scope:wc_voidborne_caster }
+        wc_enter_living_nether_effect = { SOURCE = wc_nether_voidborne }
+        set_variable = { name = wc_voidborne_link value = scope:wc_voidborne_cast_number }
         var:voidborne_tormentor = { save_scope_as = voidborne_tormentor }
     }
 
@@ -1033,9 +1038,9 @@ wc_magic_spell_events.2201 = {
     }
 
     after = {
-        trigger_event = {
-            id = wc_magic_spell_events.2202
-            days = { 28 30 }
+        if = {
+            limit = { wc_voidborne_stay_current_trigger = yes }
+            trigger_event = { id = wc_magic_spell_events.2202 days = { 28 30 } }
         }
     }
 }
@@ -1051,17 +1056,15 @@ wc_magic_spell_events.2202 = {
     override_background = { reference = wc_fullscreen_dark_gods }
 
     trigger = {
-        wc_can_resolve_nether_stay_trigger = yes
-        exists = var:voidborne_tormentor
-        var:voidborne_tormentor = { is_alive = yes }
+        wc_voidborne_stay_current_trigger = yes
+        wc_voidborne_tormentor_active_trigger = yes
     }
 
     on_trigger_fail = {
         if = {
-            limit = { wc_can_resolve_nether_stay_trigger = yes }
+            limit = { wc_voidborne_stay_current_trigger = yes }
             trigger_event = wc_magic_spell_events.2203
         }
-        else = { wc_end_voidborne_effect = yes }
     }
 
     immediate = {
@@ -1084,17 +1087,23 @@ wc_magic_spell_events.2202 = {
             NOT = { has_strong_hook = var:voidborne_tormentor }
         }
 
-        add_hook = {
-            type = voidborne_hook
-            target = var:voidborne_tormentor
+        if = {
+            limit = { wc_voidborne_stay_current_trigger = yes wc_voidborne_tormentor_active_trigger = yes }
+            add_hook = {
+                type = voidborne_hook
+                target = var:voidborne_tormentor
+            }
         }
     }
 
     option = { # Give stress
         name = wc_magic_spell_events.2202.b
 
-        scope:voidborne_tormentor = {
-            add_stress = major_stress_gain
+        if = {
+            limit = { wc_voidborne_stay_current_trigger = yes wc_voidborne_tormentor_active_trigger = yes }
+            scope:voidborne_tormentor = {
+                add_stress = major_stress_gain
+            }
         }
     }
 
@@ -1104,48 +1113,48 @@ wc_magic_spell_events.2202 = {
             has_sufficient_mp_value_trigger = { VALUE = 25 }
         }
         show_as_unavailable = {
-            always = yes 
+            always = yes
         }
         custom_tooltip = wc_magic_spell_events.2202.c.tt
 
-        random_list = {
-            50 = {
-                desc = wc_magic_spell_events.2202.c.a
-                send_interface_toast = {
-                    title = wc_magic_spell_events.2202.c.a
-                    type = event_toast_effect_bad
-                    left_icon = root
+        if = {
+            limit = { wc_voidborne_stay_current_trigger = yes }
+            random_list = {
+                50 = {
+                    desc = wc_magic_spell_events.2202.c.a
+                    send_interface_toast = {
+                        title = wc_magic_spell_events.2202.c.a
+                        type = event_toast_effect_bad
+                        left_icon = root
+                    }
                 }
-            }
-            30 = {
-                desc = wc_magic_spell_events.2202.c.a
-                send_interface_toast = {
-                    title = wc_magic_spell_events.2202.c.a
-                    type = event_toast_effect_bad
-                    left_icon = root
-                    increase_wounds_effect = { REASON = magic }
+                30 = {
+                    desc = wc_magic_spell_events.2202.c.a
+                    send_interface_toast = {
+                        title = wc_magic_spell_events.2202.c.a
+                        type = event_toast_effect_bad
+                        left_icon = root
+                        increase_wounds_effect = { REASON = magic }
+                    }
                 }
-            }
-            20 = {  
-                desc = wc_magic_spell_events.2202.c.b
-                send_interface_toast = {
-                    title = wc_magic_spell_events.2202.c.b
-                    type = event_toast_effect_good
-                    left_icon = root
-                    custom_tooltip = wc_magic_spell_events.2202.c.b.tt
-                    add_character_flag = { flag = returning_from_nether_higher days = 100 }
+                20 = {
+                    desc = wc_magic_spell_events.2202.c.b
+                    send_interface_toast = {
+                        title = wc_magic_spell_events.2202.c.b
+                        type = event_toast_effect_good
+                        left_icon = root
+                        custom_tooltip = wc_magic_spell_events.2202.c.b.tt
+                        add_character_flag = { flag = returning_from_nether_higher days = 100 }
+                    }
                 }
-            }
-            1 = { 
-                send_interface_toast = {
-                    title = wc_magic_spell_events.2202.c.d
-                    type = event_toast_effect_good
-                    left_icon = root
-                    custom_tooltip = wc_magic_spell_events.2202.c.d.tt
-                    add_character_flag = { flag = returning_from_nether days = 10 }
-                    trigger_event = {
-                        id = wc_magic_spell_events.2203
-                        days = wc_voidborne_duration_value
+                1 = {
+                    send_interface_toast = {
+                        title = wc_magic_spell_events.2202.c.d
+                        type = event_toast_effect_good
+                        left_icon = root
+                        custom_tooltip = wc_magic_spell_events.2202.c.d.tt
+                        add_character_flag = returning_from_nether
+                        trigger_event = wc_magic_spell_events.2203
                     }
                 }
             }
@@ -1155,6 +1164,7 @@ wc_magic_spell_events.2202 = {
     after = {
         if = {
             limit = {
+                wc_voidborne_stay_current_trigger = yes
                 NOT = { has_character_flag = returning_from_nether }
             }
             custom_tooltip = wc_magic_spell_events.2202.tt
@@ -1174,7 +1184,7 @@ wc_magic_spell_events.2203 = {
         first_valid = {
             triggered_desc = {
                 trigger = {
-                    var:voidborne_tormentor = { is_alive = no }
+                    wc_voidborne_tormentor_active_trigger = no
                     has_character_flag = returning_from_nether
                 }
                 desc = wc_magic_spell_events.2203.desc_return_dead
@@ -1199,16 +1209,14 @@ wc_magic_spell_events.2203 = {
         animation = personality_bold
     }
 
-    trigger = { wc_can_resolve_nether_stay_trigger = yes }
-
-    on_trigger_fail = { wc_end_voidborne_effect = yes }
+    trigger = { wc_voidborne_stay_current_trigger = yes }
 
     immediate = {
         if = {
             limit = {
-                var:voidborne_tormentor = { is_alive = no }
+                OR = { wc_voidborne_tormentor_active_trigger = no has_character_flag = returning_from_nether }
             }
-            add_character_flag = { flag = returning_from_nether days = 1 }
+            add_character_flag = returning_from_nether
         }
         else = {
             random_list = {
@@ -1218,7 +1226,7 @@ wc_magic_spell_events.2203 = {
                         has_character_flag = returning_from_nether_higher
                     }
                 }
-                50 = { add_character_flag = { flag = returning_from_nether days = 1 } }
+                50 = { add_character_flag = returning_from_nether }
             }
         }
     }
@@ -1230,10 +1238,10 @@ wc_magic_spell_events.2203 = {
             NOT = { has_character_flag = returning_from_nether }
         }
         custom_tooltip = wc_magic_spell_events.2202.tt
-        add_stress = miniscule_stress_gain
-        trigger_event = {
-            id = wc_magic_spell_events.2203
-            days = wc_voidborne_duration_value
+        if = {
+            limit = { wc_voidborne_stay_current_trigger = yes }
+            add_stress = miniscule_stress_gain
+            trigger_event = { id = wc_magic_spell_events.2203 days = wc_voidborne_duration_value }
         }
     }
 
@@ -1241,23 +1249,16 @@ wc_magic_spell_events.2203 = {
     option = {
         name = wc_magic_spell_events.2203.b
         trigger = { has_character_flag = returning_from_nether }
-        if = {
-            limit = { wc_can_resolve_nether_stay_trigger = yes }
-            wc_leave_plane_effect = { STATE = in_twisting_nether }
-        }
         wc_end_voidborne_effect = yes
     }
 }
 
-# Your prisoner has been let free or died
+# An earlier release may arrive after a new cast on the same person.
 wc_magic_spell_events.2204 = {
     trigger = {
         is_alive = yes
         has_character_modifier = wc_voidborne_modifier
-        trigger_if = {
-            limit = { exists = scope:voidborne_person }
-            var:voidborne_person = scope:voidborne_person
-        }
+        wc_voidborne_cast_current_trigger = yes
     }
     title = wc_magic_spell_events.2204.title
     desc = wc_magic_spell_events.2204.desc
@@ -1275,9 +1276,7 @@ wc_magic_spell_events.2204 = {
     lower_center_portrait = var:voidborne_person
 
     immediate = {
-        remove_character_modifier = wc_voidborne_modifier
-        remove_variable = voidborne_prowess
-        remove_variable = voidborne_person
+        wc_clear_voidborne_caster_effect = yes
     }
 
     option = {

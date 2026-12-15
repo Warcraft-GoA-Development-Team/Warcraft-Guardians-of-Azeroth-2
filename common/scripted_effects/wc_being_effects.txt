@@ -542,21 +542,60 @@ return_to_twisting_nether_effect = {
 	custom_description = {
 		text = return_to_twisting_nether_tooltip
 
-		# The on-action can be queued. Apply the restrictions on the lethal hit.
-		wc_begin_disembodiment_effect = { STATE = in_twisting_nether }
-		save_scope_value_as = { name = wc_nether_entry_cycle value = var:wc_body_cycle }
-		trigger_event = {
-			on_action = on_demon_death
+		if = {
+			limit = { is_alive = yes is_unavailable_in_material_world_trigger = no }
+			wc_begin_disembodiment_effect = yes
+			wc_enter_plane_effect = { STATE = in_twisting_nether }
+			wc_record_body_loss_story_effect = yes
+			wc_apply_body_loss_succession_effect = yes
+			wc_capture_plane_stay_effect = yes
+			trigger_event = { on_action = on_demon_death }
 		}
 	}
 }
+
+# These visits retain the body. The caller has already checked its own
+# conditions. Never grant a new source to an existing stay.
+wc_enter_living_nether_effect = {
+	if = {
+		limit = { is_alive = yes is_unavailable_in_material_world_trigger = no }
+		wc_enter_plane_effect = { STATE = in_twisting_nether }
+		wc_capture_plane_stay_effect = yes
+		set_variable = { name = wc_nether_source value = flag:$SOURCE$ }
+		set_variable = { name = wc_nether_visit value = scope:wc_expected_cycle }
+		set_variable = { name = wc_nether_body value = scope:wc_expected_body_cycle }
+	}
+}
+
+wc_leave_living_nether_effect = {
+	if = {
+		limit = { wc_living_nether_stay_trigger = yes var:wc_nether_source = flag:$SOURCE$ }
+		if = {
+			limit = { var:wc_nether_source = flag:wc_nether_prison }
+			if = {
+				limit = { is_imprisoned = yes is_in_prison_type = twisting_nether }
+				change_prison_type = dungeon
+			}
+			remove_variable = wc_nether_jailer
+		}
+		remove_variable = wc_nether_source
+		remove_variable = wc_nether_visit
+		remove_variable = wc_nether_body
+		wc_leave_plane_effect = { STATE = in_twisting_nether }
+	}
+}
+
 return_from_twisting_nether_effect = {
 	custom_description = {
 		text = return_from_twisting_nether_tooltip
 
 		if = {
-			limit = { wc_can_resolve_nether_stay_trigger = yes }
+			limit = {
+				wc_demon_recovery_paused_trigger = no
+				wc_can_schedule_nether_return_trigger = yes
+			}
 			wc_schedule_return_effect = {
+				STATE = in_twisting_nether
 				EVENT = WCBEI.110
 				MIN = return_to_twisting_nether_min
 				MAX = return_to_twisting_nether_max
@@ -647,8 +686,8 @@ being_notification_denial_stress_effect = {
 	}
 }
 
-# Common lifecycle. The cycle number survives cancellation. Re-entering the
-# same state must not let an older queued event restore the new body.
+# Body generation and plane stay are independent. Retain the counters after
+# exit so late events cannot match a later incarnation or a second visit.
 wc_advance_body_cycle_effect = {
 	if = {
 		limit = { has_variable = wc_body_cycle }
@@ -657,64 +696,109 @@ wc_advance_body_cycle_effect = {
 	else = { set_variable = { name = wc_body_cycle value = 1 } }
 }
 
-wc_enter_plane_effect = {
-	if = {
-		limit = { is_alive = yes is_out_of_material_plane_trigger = no }
-		wc_advance_body_cycle_effect = yes
-		add_trait = $STATE$
-	}
-}
-
-# Only loss of the body causes succession. Temporary travel uses wc_enter_plane_effect directly.
 wc_begin_disembodiment_effect = {
 	if = {
-		limit = { is_alive = yes is_out_of_material_plane_trigger = no }
-		# History can mark the loss before titles are initialized.
+		limit = { wc_can_begin_disembodiment_trigger = yes }
+		wc_advance_body_cycle_effect = yes
 		if = {
 			limit = { NOT = { has_character_flag = wc_disembodied } }
 			add_character_flag = wc_disembodied
 		}
-		if = {
-			limit = { is_cenarius_trigger = yes }
-			add_character_flag = wc_cenarius_fell
-		}
-		wc_enter_plane_effect = { STATE = $STATE$ }
-		# Apply the inheritance blocker before CK3 distributes titles and switches the player.
-		if = {
-			limit = { is_ruler = yes }
-			depose = yes
-		}
 	}
 }
 
+# Also used by on_death. A dead character no longer passes wc_is_disembodied_trigger.
 wc_finish_disembodiment_effect = {
-	remove_character_flag = wc_disembodied
-	wc_advance_body_cycle_effect = yes
+	if = {
+		limit = { has_character_flag = wc_disembodied }
+		remove_character_flag = wc_disembodied
+		wc_advance_body_cycle_effect = yes
+	}
+}
+
+# The caller owns entry/exit permission and any instance-specific context.
+# Only a new stay consumes a number. The missing trait invalidates a closed stay.
+wc_enter_plane_effect = {
+	if = {
+		limit = { is_alive = yes is_out_of_material_plane_trigger = no }
+		if = {
+			limit = { has_variable = wc_plane_cycle }
+			change_variable = { name = wc_plane_cycle add = 1 }
+		}
+		else = { set_variable = { name = wc_plane_cycle value = 1 } }
+		add_trait = $STATE$
+	}
 }
 
 wc_leave_plane_effect = {
 	if = {
-		limit = { has_trait = $STATE$ wc_plane_exit_paused_trigger = no }
+		limit = { has_trait = $STATE$ }
 		remove_trait = $STATE$
-		# Temporary travel and permanent death never create a new body.
+		remove_variable = wc_scheduled_body_cycle
+	}
+}
+
+# Capture only when starting an event chain. Never refresh an old event's token.
+wc_capture_plane_stay_effect = {
+	if = {
+		limit = { is_alive = yes is_out_of_material_plane_trigger = yes has_variable = wc_plane_cycle }
+		save_scope_as = wc_stay_owner
+		save_scope_value_as = { name = wc_expected_cycle value = var:wc_plane_cycle }
 		if = {
-			limit = {
-				wc_is_disembodied_trigger = yes
-				is_out_of_material_plane_trigger = no
-			}
-			wc_restore_body_after_disembodiment_effect = yes
+			limit = { has_variable = wc_body_cycle }
+			save_scope_value_as = { name = wc_expected_body_cycle value = var:wc_body_cycle }
 		}
-		wc_finish_disembodiment_effect = yes
+		else = { save_scope_value_as = { name = wc_expected_body_cycle value = 0 } }
 	}
 }
 
 wc_schedule_return_effect = {
 	if = {
-		limit = { NOT = { has_variable = wc_body_cycle } }
-		wc_advance_body_cycle_effect = yes
+		limit = {
+			wc_current_plane_stay_trigger = { STATE = $STATE$ }
+			trigger_if = {
+				limit = { has_variable = wc_scheduled_body_cycle }
+				NOT = { var:wc_scheduled_body_cycle = scope:wc_expected_body_cycle }
+			}
+		}
+		set_variable = { name = wc_scheduled_body_cycle value = scope:wc_expected_body_cycle }
+		trigger_event = { id = $EVENT$ years = { $MIN$ $MAX$ } }
 	}
-	save_scope_value_as = { name = wc_expected_cycle value = var:wc_body_cycle }
-	trigger_event = { id = $EVENT$ years = { $MIN$ $MAX$ } }
+}
+
+# Shared policy for actual body loss. Only call after the inheritance blocker
+# is active, once per loss. Temporary travel never calls this effect.
+wc_apply_body_loss_succession_effect = {
+	if = {
+		limit = { is_ruler = yes }
+		depose = yes
+	}
+}
+
+wc_record_body_loss_story_effect = {
+	if = {
+		limit = { is_cenarius_trigger = yes }
+		add_character_flag = wc_cenarius_fell
+	}
+}
+
+# History and live deaths share the same transition. Only live deaths notify.
+# Living spirits are protected by pool_character_is_pruneable_trigger.
+wc_start_ardenweald_stay_effect = {
+	if = {
+		limit = {
+			wc_can_begin_disembodiment_trigger = yes
+			is_out_of_material_plane_trigger = no
+		}
+		wc_begin_disembodiment_effect = yes
+		wc_enter_plane_effect = { STATE = in_ardenweald }
+		wc_record_body_loss_story_effect = yes
+		wc_apply_body_loss_succession_effect = yes
+		if = {
+			limit = { is_imprisoned = yes }
+			release_from_prison = yes
+		}
+	}
 }
 
 # The three death wrappers set death_reason, killer (if supplied) and the
@@ -747,16 +831,20 @@ return_to_ardenweald_effect = {
 			is_unavailable_in_material_world_trigger = no
 			wc_uses_ardenweald_recovery_trigger = yes
 		}
-		wc_begin_disembodiment_effect = { STATE = in_ardenweald }
-		if = {
-			limit = { is_imprisoned = yes }
-			release_from_prison = yes
-		}
+		wc_start_ardenweald_stay_effect = yes
 		trigger_event = WCBEI.120
 	}
 }
 
 # Reserved for a future return mechanic. No event, timer or decision invokes it.
 return_from_ardenweald_effect = {
-	wc_leave_plane_effect = { STATE = in_ardenweald }
+	if = {
+		limit = {
+			wc_current_plane_stay_trigger = { STATE = in_ardenweald }
+			wc_is_disembodied_trigger = yes
+		}
+		wc_leave_plane_effect = { STATE = in_ardenweald }
+		wc_restore_body_after_disembodiment_effect = yes
+		wc_finish_disembodiment_effect = yes
+	}
 }

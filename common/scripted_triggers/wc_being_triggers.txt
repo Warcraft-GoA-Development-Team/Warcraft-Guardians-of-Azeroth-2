@@ -191,12 +191,20 @@ is_unavailable_in_material_world_trigger = {
 wc_appears_dead_trigger = {
 	OR = {
 		is_alive = no
-		is_unavailable_in_material_world_trigger = yes
+		wc_is_disembodied_trigger = yes
 	}
 }
 
 wc_has_planar_mana_penalty_trigger = {
 	has_trait_with_flag = wc_planar_mana_penalty
+}
+
+wc_can_fight_cenarius_war_trigger = {
+	is_cenarius_trigger = yes
+	is_alive = yes
+	exists = $OPPONENT$
+	$OPPONENT$ = { is_alive = yes }
+	NOT = { is_isolated_from_trigger = { target = $OPPONENT$ } }
 }
 
 # Absence from the material plane counts for the Legion and Illidan stories.
@@ -259,30 +267,42 @@ wc_can_recover_body_trigger = {
 	}
 }
 
-# Location or a lost body is sufficient, including during a transition.
+# Death of the body and absence from the material world are independent.
 wc_blocks_repeated_death_trigger = {
-	is_unavailable_in_material_world_trigger = yes
+	wc_is_disembodied_trigger = yes
 }
 
 wc_can_receive_material_death_trigger = {
 	is_alive = yes
+	is_out_of_material_plane_trigger = no
 	wc_blocks_repeated_death_trigger = no
 }
 
-wc_return_is_current_trigger = {
+# History may have marked a lost body before the first cycle was initialized.
+wc_can_begin_disembodiment_trigger = {
 	is_alive = yes
 	OR = {
-		AND = {
-			exists = scope:wc_expected_cycle
-			has_variable = wc_body_cycle
-			var:wc_body_cycle = scope:wc_expected_cycle
-		}
-		# A return queued by the pre-cycle version of the mod.
-		NOR = {
-			exists = scope:wc_expected_cycle
-			has_variable = wc_body_cycle
-		}
+		NOT = { has_character_flag = wc_disembodied }
+		NOT = { has_variable = wc_body_cycle }
 	}
+}
+
+# A delayed action belongs to one character, one stay and one body generation.
+# Legacy events without this context cannot authorize a return.
+wc_return_is_current_trigger = {
+	is_alive = yes
+	is_out_of_material_plane_trigger = yes
+	exists = scope:wc_stay_owner
+	this = scope:wc_stay_owner
+	exists = scope:wc_expected_cycle
+	has_variable = wc_plane_cycle
+	var:wc_plane_cycle = scope:wc_expected_cycle
+	exists = scope:wc_expected_body_cycle
+	trigger_if = {
+		limit = { has_variable = wc_body_cycle }
+		var:wc_body_cycle = scope:wc_expected_body_cycle
+	}
+	trigger_else = { scope:wc_expected_body_cycle = 0 }
 }
 
 wc_current_plane_stay_trigger = {
@@ -294,17 +314,73 @@ wc_current_nether_stay_trigger = {
 	wc_current_plane_stay_trigger = { STATE = in_twisting_nether }
 }
 
-# Temporary hold on recovery after losing the body. A spell, a prison
-# transfer or Balnazzar's dormant body only changes location.
-wc_plane_exit_paused_trigger = {
+# Policy for demons that lost their body. Never offer the former prestige
+# choice, even if a trait changes while the character is in the Nether.
+wc_demon_recovery_paused_trigger = {
 	is_in_twisting_nether_trigger = yes
 	wc_is_disembodied_trigger = yes
 }
 
-# Recheck both the stay and the hold when resolving an old timer or choice.
+# A living visit has a source. Persist the original stay and body numbers
+# for release hooks and story events that start a fresh event chain.
+wc_living_nether_stay_trigger = {
+	is_alive = yes
+	is_in_twisting_nether_trigger = yes
+	wc_is_disembodied_trigger = no
+	has_variable = wc_nether_source
+	has_variable = wc_nether_visit
+	has_variable = wc_plane_cycle
+	var:wc_nether_visit = var:wc_plane_cycle
+	trigger_if = {
+		limit = { has_variable = wc_body_cycle }
+		var:wc_body_cycle = var:wc_nether_body
+	}
+	trigger_else = { var:wc_nether_body = 0 }
+}
+
 wc_can_resolve_nether_stay_trigger = {
 	wc_current_nether_stay_trigger = yes
-	wc_plane_exit_paused_trigger = no
+	wc_living_nether_stay_trigger = yes
+}
+
+wc_nether_choice_current_trigger = {
+	wc_can_resolve_nether_stay_trigger = yes
+	OR = {
+		var:wc_nether_source = flag:wc_nether_prison
+		var:wc_nether_source = flag:wc_nether_voluntary
+	}
+}
+
+# Only the prisoner's return option can queue WCBEI.110. The voluntary
+# departure retains its old final choice. Neither is a demon recovery.
+wc_can_schedule_nether_return_trigger = {
+	wc_nether_choice_current_trigger = yes
+	var:wc_nether_source = flag:wc_nether_prison
+	is_in_prison_type = twisting_nether
+	NOT = { has_variable = wc_scheduled_body_cycle }
+}
+
+wc_can_choose_nether_final_trigger = {
+	wc_nether_choice_current_trigger = yes
+	NOT = { has_variable = wc_scheduled_body_cycle }
+}
+
+wc_nether_return_due_trigger = {
+	wc_nether_choice_current_trigger = yes
+	var:wc_nether_source = flag:wc_nether_prison
+	has_variable = wc_scheduled_body_cycle
+	var:wc_scheduled_body_cycle = scope:wc_expected_body_cycle
+}
+
+wc_is_nether_prisoner_trigger = {
+	wc_living_nether_stay_trigger = yes
+	var:wc_nether_source = flag:wc_nether_prison
+	var:wc_nether_jailer ?= $JAILER$
+}
+
+wc_is_balnazzar_standby_trigger = {
+	wc_living_nether_stay_trigger = yes
+	var:wc_nether_source = flag:wc_balnazzar_standby
 }
 
 wc_active_pool_character_trigger = {
