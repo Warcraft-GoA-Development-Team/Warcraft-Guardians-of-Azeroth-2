@@ -1,10 +1,19 @@
 ﻿
+# Costs, refunds, drains and ordinary gains cannot move a recovery pool.
 wc_change_mana_by_value_effect = {
+	if = {
+		limit = { wc_has_rebirth_trigger = no }
+		wc_apply_mana_change_effect = { CHANGE = $CHANGE$ VALUE = $VALUE$ }
+	}
+}
+
+# Internal writer shared by ordinary changes and the scheduled regeneration tick.
+wc_apply_mana_change_effect = {
 	if = {
 		limit = {
 			exists = var:wc_current_mana_variable
 		}
-		custom_description = { # Tooltip for changing elemental favour
+		custom_description = {
 			text = wc_$CHANGE$_mana_value_effect
 			value = $VALUE$
 			change_variable = { name = wc_current_mana_variable $CHANGE$ = $VALUE$ }
@@ -27,10 +36,12 @@ wc_change_mana_by_value_effect = {
 }
 
 wc_set_mana_to_amount_effect = {
-	set_variable = { name = wc_current_mana_variable value = $AMOUNT$ }
-
-	clamp_variable = { name = wc_current_mana_variable max = wc_max_mana_value }
-	wc_recalculate_prowess_from_mana_effect = yes
+	if = {
+		limit = { wc_has_rebirth_trigger = no }
+		set_variable = { name = wc_current_mana_variable value = $AMOUNT$ }
+		clamp_variable = { name = wc_current_mana_variable max = wc_max_mana_value }
+		wc_recalculate_prowess_from_mana_effect = yes
+	}
 }
 
 wc_recalculate_prowess_from_mana_effect = {
@@ -54,16 +65,11 @@ wc_recalculate_prowess_from_mana_effect = {
 			}
 
 			if = {
-				limit = { 
-					wc_current_mana_to_prowess_value > 0
-				} 
-				if = { 
-					limit = { 
-						has_character_modifier = wc_prowess_from_available_mana_modifier 
-					} 
-					remove_character_modifier = wc_prowess_from_available_mana_modifier 
-				}
-
+				limit = { has_character_modifier = wc_prowess_from_available_mana_modifier }
+				remove_character_modifier = wc_prowess_from_available_mana_modifier
+			}
+			if = {
+				limit = { wc_current_mana_to_prowess_value > 0 }
 				add_character_modifier = { modifier = wc_prowess_from_available_mana_modifier }
 			}
 			set_variable = { name = wc_current_mana_to_prowess_variable value = wc_current_mana_to_prowess_value }
@@ -71,18 +77,63 @@ wc_recalculate_prowess_from_mana_effect = {
 	}
 }
 
+# One scheduled accrual. Only the owner of the current stage may advance it.
+wc_apply_scheduled_mana_tick_effect = {
+	if = {
+		limit = { wc_has_rebirth_trigger = yes wc_rebirth_current_trigger = no }
+		debug_log = "Rebirth: skipped mana tick for mismatched plane or body cycle"
+	}
+	else_if = {
+		limit = { wc_has_rebirth_trigger = yes wc_max_mana_value <= 0 }
+		debug_log = "Rebirth: non-positive maximum mana, progress suspended"
+	}
+	else = {
+		if = {
+			limit = { is_ai = no }
+			wc_apply_mana_change_effect = { CHANGE = add VALUE = wc_mana_regeneration_value }
+		}
+		else = {
+			set_variable = {
+				name = ai_mana_regeneration
+				value = { value = wc_mana_regeneration_value multiply = 3 }
+			}
+			wc_apply_mana_change_effect = { CHANGE = add VALUE = var:ai_mana_regeneration }
+		}
+		if = {
+			limit = { wc_has_rebirth_trigger = yes }
+			wc_process_rebirth_effect = yes
+		}
+	}
+}
+
+# A pool may be pre-filled by an effect before its first scheduled tick.
+# Mark the schedule itself, independently of the current balance.
 wc_start_mana_regeneration_loop_effect = {
 	if = {
 		limit = {
+			NOT = { has_character_flag = wc_mana_loop_active }
 			OR = {
-				is_magic_user_trigger = yes
-				wc_voluntary_dream_visit_trigger = yes
+				wc_rebirth_current_trigger = yes
+				AND = {
+					wc_has_rebirth_trigger = no
+					OR = {
+						is_magic_user_trigger = yes
+						wc_voluntary_dream_visit_trigger = yes
+					}
+					wc_max_mana_value > 0
+				}
 			}
-			NOT = { has_variable = wc_current_mana_variable }
-			wc_max_mana_value > 0
 		}
 
-		wc_set_mana_to_amount_effect = { AMOUNT = wc_max_mana_value }
+		add_character_flag = wc_mana_loop_active
+		if = {
+			limit = { wc_has_rebirth_trigger = yes }
+			add_character_flag = wc_rebirth_started_mana_loop
+		}
+		else_if = {
+			limit = { NOT = { has_variable = wc_current_mana_variable } }
+			wc_set_mana_to_amount_effect = { AMOUNT = wc_max_mana_value }
+		}
 
 		if = {
 			limit = { is_ai = no }
@@ -101,7 +152,7 @@ wc_start_mana_regeneration_loop_effect = {
 }
 wc_fill_mana_on_day_one_from_perks_crutch_effect = { # Crutch for mages to have full mana on day 1
 	if = {
-		limit = { game_start_day_trigger = yes }
+		limit = { game_start_day_trigger = yes wc_has_rebirth_trigger = no }
 
 		wc_set_mana_to_amount_effect = { AMOUNT = wc_max_mana_value }
 	}
