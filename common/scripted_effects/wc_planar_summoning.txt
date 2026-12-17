@@ -1,0 +1,180 @@
+﻿wc_planar_index_effect = {
+	if = {
+		limit = {
+			wc_rebirth_return_ready_trigger = { METHOD = external }
+			NOT = { is_target_in_global_variable_list = { name = wc_planar_ready target = this } }
+		}
+		add_to_global_variable_list = { name = wc_planar_ready target = this }
+	}
+}
+
+# Old saves lack both the two spell flags and the index. Run once, even
+# when the book is opened before the first pulse after loading.
+wc_planar_init_effect = {
+	if = {
+		limit = { NOT = { has_global_variable = wc_planar_init_done } }
+		set_global_variable = wc_planar_init_done
+		if = {
+			limit = { NOT = { is_in_spell_class_trigger = { CLASS = disorder SPELL = summon_from_nether } } }
+			add_to_global_variable_list = { name = disorder_spells target = flag:summon_from_nether }
+		}
+		if = {
+			limit = { NOT = { is_in_spell_class_trigger = { CLASS = life SPELL = summon_from_dream } } }
+			add_to_global_variable_list = { name = life_spells target = flag:summon_from_dream }
+		}
+		every_living_character = {
+			limit = {
+				OR = {
+					has_variable = wc_rebirth_route
+					has_perk = disorder_magic_tree_3_perk_8
+					has_perk = life_magic_tree_3_perk_8
+				}
+			}
+			if = { limit = { has_variable = wc_rebirth_route } wc_planar_index_effect = yes }
+			if = {
+				limit = { has_perk = disorder_magic_tree_3_perk_8 }
+				wc_learn_spell_effect = { SPELL = summon_from_nether }
+			}
+			if = {
+				limit = { has_perk = life_magic_tree_3_perk_8 }
+				wc_learn_spell_effect = { SPELL = summon_from_dream }
+			}
+		}
+	}
+}
+
+wc_planar_open_effect = {
+	remove_variable = current_spell_name
+	save_scope_as = wc_planar_caster
+	if = {
+		limit = { scope:spell = flag:summon_from_dream }
+		save_scope_value_as = { name = wc_planar_spell value = flag:summon_from_dream }
+		set_variable = { name = wc_planar_picker value = flag:summon_from_dream }
+	}
+	else = {
+		save_scope_value_as = { name = wc_planar_spell value = flag:summon_from_nether }
+		set_variable = { name = wc_planar_picker value = flag:summon_from_nether }
+	}
+	clear_variable_list = wc_planar_candidates
+	if = {
+		limit = { has_global_variable_list = wc_planar_ready }
+		every_in_global_list = {
+			variable = wc_planar_ready
+			limit = { wc_planar_candidate_trigger = yes }
+			save_scope_as = wc_planar_row
+			scope:wc_planar_caster = {
+				add_to_variable_list = { name = wc_planar_candidates target = scope:wc_planar_row }
+			}
+		}
+	}
+}
+
+wc_planar_choose_effect = {
+	if = {
+		limit = { wc_planar_can_choose_trigger = yes }
+		scope:wc_planar_target = { wc_capture_plane_stay_effect = yes }
+		save_scope_value_as = { name = wc_planar_quote value = wc_planar_price }
+		if = {
+			limit = { is_ai = yes }
+			wc_planar_confirm_effect = yes
+		}
+		else = { trigger_event = wc_planar.0001 }
+	}
+}
+
+wc_planar_confirm_effect = {
+	if = {
+		limit = { wc_planar_current_trigger = yes }
+		if = {
+			limit = { wc_planar_price > scope:wc_planar_quote }
+			save_scope_value_as = { name = wc_planar_quote value = wc_planar_price }
+			trigger_event = wc_planar.0002
+		}
+		else_if = {
+			limit = { scope:wc_planar_spell = flag:summon_from_dream }
+			cast_summon_from_dream_effect = yes
+		}
+		else = { cast_summon_from_nether_effect = yes }
+	}
+	else = { wc_planar_failed_effect = yes }
+}
+
+wc_planar_failed_effect = {
+	if = {
+		limit = { is_ai = no }
+		send_interface_toast = {
+			type = event_generic_bad
+			title = wc_planar_failed
+			custom_tooltip = wc_planar_failed_desc
+		}
+	}
+}
+
+# Save the actual bill before the target's body and maximum mana change.
+wc_planar_commit_effect = {
+	if = {
+		limit = {
+			scope:wc_planar_spell = flag:$SPELL$
+			wc_planar_current_trigger = yes
+			wc_planar_price <= scope:wc_planar_quote
+		}
+		save_scope_value_as = { name = wc_planar_bill value = wc_planar_price }
+		scope:wc_planar_target = { wc_return_from_rebirth_effect = { METHOD = external } }
+		if = {
+			limit = {
+				scope:wc_planar_target = {
+					is_alive = yes
+					wc_has_rebirth_trigger = no
+					is_unavailable_in_material_world_trigger = no
+				}
+			}
+			wc_change_mana_by_value_effect = { CHANGE = subtract VALUE = scope:wc_planar_bill }
+			put_spell_on_cooldown_effect = { SPELL = $SPELL$ RANK = 1 TYPE = $TYPE$ }
+			record_spell_stats_effect = { SPELL = $SPELL$ RANK = 1 TYPE = $TYPE$ }
+			if = { limit = { has_character_modifier = wc_backdraft_proc_modifier } remove_character_modifier = wc_backdraft_proc_modifier }
+			if = {
+				limit = { is_ai = no }
+				send_interface_toast = {
+					type = event_generic_good
+					title = wc_planar_success
+					left_icon = scope:wc_planar_target
+					custom_tooltip = wc_planar_paid
+				}
+			}
+			scope:wc_planar_target = {
+				if = {
+					limit = { is_ai = no }
+					send_interface_toast = {
+						type = event_generic_good
+						title = wc_planar_returned
+						left_icon = scope:wc_planar_caster
+						custom_tooltip = wc_planar_returned_desc
+					}
+				}
+			}
+		}
+		else = { wc_planar_failed_effect = yes }
+	}
+	else = { wc_planar_failed_effect = yes }
+}
+
+wc_planar_ai_effect = {
+	save_scope_as = wc_planar_caster
+	save_scope_value_as = { name = wc_planar_spell value = flag:$SPELL$ }
+	if = {
+		limit = { wc_planar_caster_trigger = yes has_global_variable_list = wc_planar_ready }
+		random_in_global_list = {
+			variable = wc_planar_ready
+			limit = {
+				wc_planar_candidate_trigger = yes
+				save_temporary_scope_as = wc_planar_target
+				scope:wc_planar_caster = {
+					wc_planar_ai_friend_trigger = yes
+					wc_planar_can_choose_trigger = yes
+				}
+			}
+			save_scope_as = wc_planar_target
+			scope:wc_planar_caster = { wc_planar_choose_effect = yes }
+		}
+	}
+}
