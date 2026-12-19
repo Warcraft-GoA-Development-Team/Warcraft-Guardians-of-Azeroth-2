@@ -728,8 +728,31 @@ set_spell_mana_cost_variable_effect_elemental = { # not actually used in casting
     set_spell_mana_cost_variable_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
 }
 
-spell_cast_effect = {
+# Delayed ticks are shared by all spells on a character. Rebuild the roles
+# from this particular cast, even if a different cast started the loop.
+wc_restore_spell_roles_effect = {
+    save_scope_value_as = { name = spell value = flag:$SPELL$ }
+    save_scope_as = caster
     save_scope_as = real_caster
+    if = {
+        limit = { exists = var:$SPELL$_initiator }
+        var:$SPELL$_initiator = { save_scope_as = initiator }
+    }
+    else = { save_scope_as = initiator }
+}
+
+spell_cast_effect = {
+    # Persist only delegated casts. Personal casts need no extra state.
+    remove_variable = $SPELL$_initiator
+    if = {
+        limit = { root.var:casting_on_behalf ?= this root != this }
+        set_variable = { name = $SPELL$_initiator value = root }
+    }
+    else_if = {
+        limit = { scope:caster ?= this exists = scope:initiator scope:initiator != this }
+        set_variable = { name = $SPELL$_initiator value = scope:initiator }
+    }
+    wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
     set_variable = {
         name = $SPELL$_cost
         value = wc_spell_$SPELL$_cost_mana_value
@@ -1374,6 +1397,7 @@ add_spell_progression_effect = {
         else = {
             set_variable = { name = $SPELL$_progress_remaining value = 0 }
             set_variable = { name = $SPELL$_progress_percent value = 100 }
+            wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
 
             remove_list_variable = {
                 name = current_spells_casting
@@ -1668,7 +1692,8 @@ add_spell_progression_effect = {
                 }
             }
 
-            ## trigger on_action
+            # Restore the completed spell after nested effects and cooldowns.
+            wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
             trigger_event = {
                 on_action = wc_on_spell_cast_finish
             }
@@ -1684,6 +1709,7 @@ add_spell_progression_effect = {
                 remove_variable = $SPELL$_rank
             }
             
+            remove_variable = $SPELL$_initiator
             clear_variable_list = casted_targets_list
             remove_variable = should_cast
             remove_variable = should_reflect
@@ -2998,6 +3024,7 @@ wc_on_spell_cast_finish_effect = {
 }
 
 cancel_cast_effect = {
+    wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
     cancel_channeling_spell_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
     remove_list_variable = {
         name = current_spells_casting
@@ -3128,6 +3155,7 @@ cancel_cast_effect = {
     trigger_event = {
         on_action = wc_on_spell_cast_cancelled
     }
+    remove_variable = $SPELL$_initiator
 
     # remove vars
     clear_variable_list = $SPELL$_targets_list
@@ -3635,14 +3663,14 @@ get_recommended_targets_list = {
                 }
             }
 
-            if = { # Root if different from caster
-                limit = {
-                    root != this
-                }
-                add_to_variable_list = {
-                    name = recommended_targets_list
-                    target = root
-                }
+            # Offer the initiator as a possible target of a delegated cast.
+            if = {
+                limit = { is_ai = yes exists = scope:initiator this != scope:initiator }
+                add_to_variable_list = { name = recommended_targets_list target = scope:initiator }
+            }
+            else_if = {
+                limit = { root != this }
+                add_to_variable_list = { name = recommended_targets_list target = root }
             }
             
             if = { # Recipient
@@ -3837,7 +3865,7 @@ get_recommended_targets_list = {
                             has_variable = recently_casted_by_helpful_only
                             AND = {
                                 is_ai = yes
-                                scope:ai_caster.var:spell_is_helpful ?= yes
+                                has_variable = spell_is_helpful
                             }
                         }
                         any_in_list = {
@@ -3877,7 +3905,7 @@ get_recommended_targets_list = {
                         has_variable = recently_casted_by_harmful_only
                         AND = {
                             is_ai = yes
-                            scope:ai_caster.var:spell_is_harmful ?= yes
+                            has_variable = spell_is_harmful
                         }
                     }
                     any_in_list = {
