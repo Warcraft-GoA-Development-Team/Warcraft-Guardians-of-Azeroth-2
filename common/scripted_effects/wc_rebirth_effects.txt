@@ -31,6 +31,23 @@ wc_process_rebirth_effect = {
 			limit = { is_ai = yes }
 			wc_return_from_rebirth_effect = { METHOD = self }
 		}
+		else_if = {
+			limit = {
+				has_variable = wc_story_full_seen
+				var:wc_story_full_seen = 0
+				wc_base_rebirth_full_trigger = yes
+			}
+			set_variable = { name = wc_story_full_seen value = 1 }
+			if = {
+				limit = { NOT = { has_variable = wc_rebirth_initial_fraction } }
+				wc_capture_plane_stay_effect = yes
+				if = {
+					limit = { var:wc_rebirth_route = flag:demon }
+					trigger_event = wc_rebirth_story.0006
+				}
+				else = { trigger_event = wc_rebirth_story.0007 }
+			}
+		}
 	}
 }
 
@@ -58,10 +75,19 @@ wc_set_rebirth_stage_effect = {
 wc_init_rebirth_effect = {
 	wc_begin_disembodiment_effect = yes
 	wc_enter_plane_effect = { STATE = $PLANE$ }
+	wc_initialize_rebirth_in_plane_effect = { ROUTE = $ROUTE$ PLANE = $PLANE$ }
+}
+
+# Also used when the prisoner loses their body inside the Nether.
+wc_initialize_rebirth_in_plane_effect = {
 	if = {
-		limit = { wc_is_disembodied_trigger = yes has_trait = $PLANE$ }
+		limit = { wc_is_disembodied_trigger = yes has_trait = $PLANE$ wc_has_rebirth_trigger = no }
 		set_variable = { name = wc_rebirth_route value = flag:$ROUTE$ }
 		wc_set_rebirth_stage_effect = { STAGE = spirit }
+		if = {
+			limit = { var:wc_rebirth_route = flag:demon }
+			set_variable = { name = wc_demon_next_roll value = yes years = 1 }
+		}
 		wc_restore_body_after_disembodiment_effect = yes
 		wc_initialize_rebirth_mana_effect = yes
 	}
@@ -92,15 +118,20 @@ wc_apply_historical_rebirth_progress_effect = {
 				multiply = wc_max_mana_value
 			}
 		}
-		remove_variable = wc_rebirth_initial_fraction
+		# Keep the history marker until both thresholds have been processed.
 		wc_recalculate_prowess_from_mana_effect = yes
 		wc_process_rebirth_effect = yes
+		remove_variable = wc_rebirth_initial_fraction
 	}
 }
 
 # Called on final death or by the owner of a completed/cancelled recovery.
 # Cleanup alone must never release prisoners or change the current plane.
 wc_clear_rebirth_effect = {
+	if = {
+		limit = { var:wc_rebirth_route ?= flag:nature }
+		wc_clear_nature_stay_effect = yes
+	}
 	if = {
 		limit = { is_target_in_global_variable_list = { name = wc_planar_ready target = this } }
 		remove_list_global_variable = { name = wc_planar_ready target = this }
@@ -110,6 +141,15 @@ wc_clear_rebirth_effect = {
 	remove_variable = wc_rebirth_new_camp
 	remove_variable = wc_rebirth_paused_journey
 	remove_variable = wc_story_remember_defeat
+	remove_variable = wc_story_full_seen
+	# Currents' five-year cooldown belongs to the character, not the cycle.
+	if = {
+		limit = { var:wc_rebirth_route ?= flag:demon }
+		wc_leave_nether_meeting_effect = yes
+	}
+	remove_variable = wc_demon_next_roll
+	remove_variable = wc_argus_offer
+	remove_variable = wc_rebirth_titan_pact
 	remove_variable = wc_rebirth_route
 	remove_variable = wc_rebirth_stage
 	remove_variable = wc_rebirth_plane
@@ -135,6 +175,7 @@ wc_demon_rebirth_progress_effect = {
 		}
 		wc_finish_disembodiment_effect = yes
 		wc_set_rebirth_stage_effect = { STAGE = reformed }
+		wc_story_first_stage_effect = { EVENT = wc_rebirth_story.0002 }
 	}
 }
 
@@ -149,7 +190,9 @@ wc_nature_rebirth_progress_effect = {
 		wc_transfer_plane_effect = { FROM = in_ardenweald TO = in_emerald_dream }
 		if = {
 			limit = { is_in_emerald_dream_trigger = yes is_in_ardenweald_trigger = no }
+			wc_clear_wildseed_memories_effect = yes
 			wc_set_rebirth_stage_effect = { STAGE = dream_spirit }
+			wc_story_first_stage_effect = { EVENT = wc_rebirth_story.0003 }
 		}
 	}
 }
@@ -159,6 +202,18 @@ wc_nature_rebirth_progress_effect = {
 wc_return_from_rebirth_effect = {
 	if = {
 		limit = { wc_rebirth_return_ready_trigger = { METHOD = $METHOD$ } }
+		# The route and the player's first choice are cleared by the exit.
+		# Only the event chain needs the result, never the character's next stay.
+		if = {
+			limit = { is_ai = no }
+			save_scope_as = wc_story_hero
+			save_scope_value_as = { name = wc_story_route value = var:wc_rebirth_route }
+			save_scope_value_as = { name = wc_story_return_method value = flag:$METHOD$ }
+			if = {
+				limit = { has_variable = wc_story_remember_defeat }
+				save_scope_value_as = { name = wc_story_vengeance value = yes }
+			}
+		}
 		wc_dispatch_rebirth_effect = { ACTION = return }
 		if = {
 			limit = {
@@ -166,7 +221,21 @@ wc_return_from_rebirth_effect = {
 				wc_has_rebirth_trigger = no
 				is_unavailable_in_material_world_trigger = no
 			}
+			# Summons handle a possible camp later, in the target's response.
+			# This is rebirth, not the AI's voluntary decision to leave court
+			# (is_valid_for_laampdom would exclude immortals aged 60+).
+			if = {
+				limit = { wc_can_create_return_camp_trigger = yes }
+				wc_create_return_camp_effect = yes
+			}
+			# Gaining a first title can initialize the adventurer's mana pool.
 			wc_set_mana_to_amount_effect = { AMOUNT = 0 }
+			if = {
+				limit = { is_ai = no is_alive = yes }
+				save_scope_value_as = { name = wc_story_exit_cycle value = var:wc_plane_cycle }
+				save_scope_value_as = { name = wc_story_exit_body value = var:wc_body_cycle }
+				trigger_event = wc_rebirth_story.0008
+			}
 		}
 	}
 }
@@ -179,7 +248,7 @@ wc_nature_rebirth_return_effect = {
 	wc_finish_rebirth_in_place_effect = { STATE = in_emerald_dream }
 }
 
-# The character never left the map. Keep their province, court and titles.
+# Leave the plane in place. The caller handles any subsequent change of court or title.
 # Only the final plane exit can commit the return or restore a missing body.
 wc_finish_rebirth_in_place_effect = {
 	if = {
@@ -188,6 +257,10 @@ wc_finish_rebirth_in_place_effect = {
 		if = {
 			limit = { is_out_of_material_plane_trigger = no }
 			wc_finish_disembodiment_effect = yes
+			if = {
+				limit = { var:wc_rebirth_route = flag:nature }
+				wc_resolve_grudge_effect = yes
+			}
 			# Only resume the journey paused when this camp entered recovery.
 			if = {
 				limit = {
@@ -217,6 +290,50 @@ wc_finish_rebirth_in_place_effect = {
 		else_if = {
 			limit = { NOT = { has_trait = $STATE$ } }
 			add_trait = $STATE$
+		}
+	}
+}
+
+# Used after a successful self-return or a refusal of the summoner's offer.
+wc_create_return_camp_effect = {
+	create_landless_adventurer_title_effect = {
+		REASON = flag:wanderer
+		FLAVOR_CHAR = this
+	}
+}
+
+# The availability of summons does not depend on reading the event.
+# A single gain crossing both thresholds only gets the full-mana choice.
+wc_story_first_stage_effect = {
+	if = {
+		limit = { is_ai = no wc_base_rebirth_first_stage_done_trigger = yes }
+		set_variable = { name = wc_story_full_seen value = 0 }
+		if = {
+			limit = {
+				NOT = { has_variable = wc_rebirth_initial_fraction }
+				wc_base_rebirth_full_trigger = no
+			}
+			wc_capture_plane_stay_effect = yes
+			trigger_event = $EVENT$
+		}
+	}
+}
+
+# Even a still-open window can outlive a summon, another death or a change
+# in maximum mana. Only the last case warrants feedback.
+wc_story_choose_return_effect = {
+	if = {
+		limit = { wc_story_stage_current_trigger = { ROUTE = $ROUTE$ } }
+		if = {
+			limit = { wc_rebirth_return_ready_trigger = { METHOD = self } }
+			wc_return_from_rebirth_effect = { METHOD = self }
+		}
+		else = {
+			send_interface_toast = {
+				type = event_generic_neutral
+				title = wc_return_to_azeroth_decision
+				custom_tooltip = wc_rebirth_story.not_ready.tt
+			}
 		}
 	}
 }

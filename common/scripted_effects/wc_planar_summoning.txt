@@ -57,13 +57,25 @@ wc_planar_open_effect = {
 	}
 	clear_variable_list = wc_planar_candidates
 	if = {
+		limit = {
+			scope:wc_planar_spell = flag:summon_from_dream
+			exists = scope:spirit
+			is_target_in_variable_list = { name = wc_dream_requests target = scope:spirit }
+			scope:spirit = { wc_planar_candidate_trigger = yes }
+		}
+		add_to_variable_list = { name = wc_planar_candidates target = scope:spirit }
+	}
+	if = {
 		limit = { has_global_variable_list = wc_planar_ready }
 		every_in_global_list = {
 			variable = wc_planar_ready
 			limit = { wc_planar_candidate_trigger = yes }
 			save_scope_as = wc_planar_row
 			scope:wc_planar_caster = {
-				add_to_variable_list = { name = wc_planar_candidates target = scope:wc_planar_row }
+				if = {
+					limit = { NOT = { is_target_in_variable_list = { name = wc_planar_candidates target = scope:wc_planar_row } } }
+					add_to_variable_list = { name = wc_planar_candidates target = scope:wc_planar_row }
+				}
 			}
 		}
 	}
@@ -86,6 +98,10 @@ wc_planar_confirm_effect = {
 	if = {
 		limit = { wc_planar_current_trigger = yes }
 		if = {
+			limit = { is_ai = yes wc_planar_price > scope:wc_planar_quote }
+			wc_planar_failed_effect = yes
+		}
+		else_if = {
 			limit = { wc_planar_price > scope:wc_planar_quote }
 			save_scope_value_as = { name = wc_planar_quote value = wc_planar_price }
 			trigger_event = wc_planar.0002
@@ -101,6 +117,11 @@ wc_planar_confirm_effect = {
 
 wc_planar_failed_effect = {
 	if = {
+		limit = { is_ai = yes debug_only = yes }
+		debug_log = "Planar AI cancelled"
+		debug_log_scopes = yes
+	}
+	if = {
 		limit = { is_ai = no }
 		send_interface_toast = {
 			type = event_generic_bad
@@ -112,6 +133,10 @@ wc_planar_failed_effect = {
 
 # Called on the summoned character only after a successful external return.
 wc_planar_arrival_effect = {
+	if = {
+		limit = { is_courtier_of = scope:wc_planar_caster }
+		save_scope_value_as = { name = wc_already_at_court value = yes }
+	}
 	if = {
 		limit = {
 			NOT = { exists = primary_title }
@@ -134,10 +159,18 @@ wc_planar_arrival_effect = {
 # Save the actual bill before the target's body and maximum mana change.
 wc_planar_commit_effect = {
 	if = {
+		limit = { is_ai = yes exists = scope:wc_planar_target }
+		save_opinion_value_as = { name = wc_planar_opinion target = scope:wc_planar_target }
+	}
+	if = {
 		limit = {
 			scope:wc_planar_spell = flag:$SPELL$
 			wc_planar_current_trigger = yes
 			wc_planar_price <= scope:wc_planar_quote
+			trigger_if = {
+				limit = { is_ai = yes }
+				wc_planar_ai_locked_trigger = yes
+			}
 		}
 		save_scope_value_as = { name = wc_planar_bill value = wc_planar_price }
 		scope:wc_planar_target = { wc_return_from_rebirth_effect = { METHOD = external } }
@@ -152,6 +185,11 @@ wc_planar_commit_effect = {
 			wc_change_mana_by_value_effect = { CHANGE = subtract VALUE = scope:wc_planar_bill }
 			put_spell_on_cooldown_effect = { SPELL = $SPELL$ RANK = 1 TYPE = $TYPE$ }
 			record_spell_stats_effect = { SPELL = $SPELL$ RANK = 1 TYPE = $TYPE$ }
+			if = {
+				limit = { is_ai = yes debug_only = yes }
+				debug_log = "Planar AI returned"
+				debug_log_scopes = yes
+			}
 			if = { limit = { has_character_modifier = wc_backdraft_proc_modifier } remove_character_modifier = wc_backdraft_proc_modifier }
 			if = {
 				limit = { is_ai = no }
@@ -164,15 +202,7 @@ wc_planar_commit_effect = {
 			}
 			scope:wc_planar_target = {
 				wc_planar_arrival_effect = yes
-				if = {
-					limit = { is_ai = no }
-					send_interface_toast = {
-						type = event_generic_good
-						title = wc_planar_returned
-						left_icon = scope:wc_planar_caster
-						custom_tooltip = wc_planar_returned_desc
-					}
-				}
+				wc_offer_summoning_response_effect = yes
 			}
 		}
 		else = { wc_planar_failed_effect = yes }
@@ -180,29 +210,70 @@ wc_planar_commit_effect = {
 	else = { wc_planar_failed_effect = yes }
 }
 
-wc_planar_ai_effect = {
-	save_scope_as = wc_planar_caster
-	save_scope_value_as = { name = wc_planar_spell value = flag:$SPELL$ }
+# The spell and the hook are settled before the target answers. Keep all
+# context in this event chain, including the province at the time of arrival.
+wc_offer_summoning_response_effect = {
 	if = {
-		limit = { wc_planar_caster_trigger = yes has_global_variable_list = wc_planar_ready }
-		random_in_global_list = {
-			variable = wc_planar_ready
-			limit = {
-				wc_planar_candidate_trigger = yes
-				save_temporary_scope_as = wc_planar_target
-				scope:wc_planar_caster = {
-					wc_planar_ai_peaceful_trigger = yes
-					wc_planar_can_choose_trigger = yes
-				}
+		limit = { exists = scope:wc_planar_caster scope:wc_planar_caster = { is_alive = yes } }
+		save_scope_value_as = { name = wc_arrival_cycle value = var:wc_plane_cycle }
+		location = { save_scope_as = wc_arrival_place }
+		if = {
+			limit = { is_courtier_of = scope:wc_planar_caster }
+			if = {
+				limit = { exists = scope:wc_already_at_court }
+				save_scope_value_as = { name = wc_arrival value = flag:already }
 			}
-			# One roll per spell after selection, regardless of the number of candidates.
-			save_scope_as = wc_planar_target
-			scope:wc_planar_caster = {
-				save_opinion_value_as = { name = wc_planar_opinion target = scope:wc_planar_target }
-				random = {
-					chance = wc_planar_ai_chance
-					wc_planar_choose_effect = yes
+			else = { save_scope_value_as = { name = wc_arrival value = flag:joined } }
+		}
+		else = { save_scope_value_as = { name = wc_arrival value = flag:place } }
+		if = {
+			limit = { scope:wc_planar_spell = flag:summon_from_nether }
+			trigger_event = wc_rebirth_story.0004
+		}
+		else = { trigger_event = wc_rebirth_story.0005 }
+	}
+	else_if = {
+		limit = { is_ai = no }
+		send_interface_toast = {
+			type = event_generic_good
+			title = wc_planar_returned
+			custom_tooltip = wc_rebirth_story.arrival.unknown
+		}
+	}
+}
+
+wc_refuse_summoner_effect = {
+	if = {
+		limit = { wc_summoned_can_leave_trigger = yes }
+		if = {
+			limit = { wc_can_create_return_camp_trigger = yes }
+			# Title acquisition can refill a magic user's pool. Keep the
+			# current balance, including any mana spent since arrival.
+			save_scope_value_as = { name = wc_pre_camp_mana value = var:wc_current_mana_variable }
+			wc_create_return_camp_effect = yes
+			if = {
+				limit = {
+					is_landless_adventurer = yes
+					exists = scope:wc_arrival_place
+					domicile.domicile_location != scope:wc_arrival_place
 				}
+				domicile = { move_domicile = scope:wc_arrival_place }
+			}
+			wc_set_mana_to_amount_effect = { AMOUNT = scope:wc_pre_camp_mana }
+		}
+		else_if = {
+			limit = { is_courtier_of = scope:wc_planar_caster }
+			move_to_pool = yes
+		}
+	}
+	scope:wc_planar_caster = {
+		if = {
+			limit = { is_ai = no }
+			send_interface_toast = {
+				type = event_generic_neutral
+				title = wc_rebirth_story.refused
+				left_icon = scope:wc_planar_target
+				custom_tooltip = wc_rebirth_story.refused.desc
 			}
 		}
 	}

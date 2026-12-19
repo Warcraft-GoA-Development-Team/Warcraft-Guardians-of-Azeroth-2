@@ -1,0 +1,226 @@
+﻿# Called from the existing annual demon roll. Only inspect the character's relations.
+wc_find_nether_rival_effect = {
+	if = {
+		limit = { wc_nether_free_fighter_trigger = yes NOT = { has_variable = wc_nd_pending } }
+		save_scope_as = wc_challenger
+		every_relation = {
+			type = rival
+			limit = { NOT = { has_relation_nemesis = scope:wc_challenger } wc_nether_new_rival_trigger = yes }
+			add_to_temporary_list = wc_nd_rivals
+		}
+		every_relation = {
+			type = nemesis
+			limit = { wc_nether_new_rival_trigger = yes }
+			add_to_temporary_list = wc_nd_rivals
+		}
+		if = {
+			limit = { any_in_list = { list = wc_nd_rivals } }
+			random = {
+				chance = wc_demon_reformed_event_chance
+				random_in_list = { list = wc_nd_rivals save_scope_as = rival }
+				wc_nether_reserve_effect = { SIDE = host OTHER = scope:rival }
+				scope:rival = { wc_nether_reserve_effect = { SIDE = guest OTHER = scope:wc_challenger } }
+				set_variable = { name = wc_nd_phase value = flag:meeting years = 1 }
+				trigger_event = wc_planar_stay.0104
+			}
+		}
+	}
+}
+
+wc_nether_reserve_effect = {
+	save_scope_value_as = { name = wc_nd_$SIDE$_plane value = var:wc_plane_cycle }
+	save_scope_value_as = { name = wc_nd_$SIDE$_body value = var:wc_body_cycle }
+	if = {
+		limit = { NOT = { is_target_in_variable_list = { name = wc_nd_met target = $OTHER$ } } }
+		add_to_variable_list = { name = wc_nd_met target = $OTHER$ }
+	}
+	# A lost reply can only expire, never accept.
+	set_variable = { name = wc_nd_pending value = $OTHER$ years = 1 }
+}
+
+wc_end_nether_meeting_effect = {
+	scope:wc_challenger = {
+		remove_variable = wc_nd_pending
+		remove_variable = wc_nd_phase
+	}
+	scope:rival = { remove_variable = wc_nd_pending }
+}
+
+wc_offer_nether_peace_effect = {
+	scope:wc_challenger = { set_variable = { name = wc_nd_phase value = flag:peace years = 1 } }
+	scope:rival = { trigger_event = wc_planar_stay.0109 }
+}
+
+wc_start_nether_duel_effect = {
+	if = {
+		limit = { this = scope:rival wc_nether_meeting_trigger = { PHASE = challenge } }
+		wc_end_nether_meeting_effect = yes
+		if = {
+			limit = { NOT = { has_global_variable = wc_nd_sequence } }
+			set_global_variable = { name = wc_nd_sequence value = 0 }
+		}
+		change_global_variable = { name = wc_nd_sequence add = 1 }
+		save_scope_value_as = { name = wc_nd_match value = global_var:wc_nd_sequence }
+		save_scope_value_as = { name = wc_nd_source value = flag:challenge_0104 }
+		save_scope_value_as = { name = wc_nd_accepted value = yes }
+		scope:wc_challenger = {
+			set_variable = { name = wc_nd_id value = scope:wc_nd_match }
+			set_variable = { name = wc_nd_opponent value = scope:rival }
+		}
+		scope:rival = {
+			set_variable = { name = wc_nd_id value = scope:wc_nd_match }
+			set_variable = { name = wc_nd_opponent value = scope:wc_challenger }
+		}
+		configure_start_single_combat_effect = {
+			SC_INITIATOR = scope:wc_challenger
+			SC_ATTACKER = scope:wc_challenger
+			SC_DEFENDER = scope:rival
+			FATALITY = always
+			FIXED = no
+			LOCALE = wc_twisting_nether
+			OUTPUT_EVENT = wc_planar_stay.0110
+			INVALIDATION_EVENT = wc_planar_stay.0110
+		}
+	}
+}
+
+# Only remove vanilla combat data owned by this exact match. A previous event
+# can still be open when the character has already left or begun another fight.
+wc_release_nether_fighter_effect = {
+	if = {
+		limit = { exists = scope:wc_nd_cleanup_id var:wc_nd_id ?= scope:wc_nd_cleanup_id }
+		if = {
+			limit = { is_alive = yes }
+			remove_single_combat_character_local_variables_effect = yes
+			remove_single_combat_variables_effect = yes
+			remove_temporary_modifiers_combat_effect = yes
+			remove_character_flag = single_combat_stripped_to_waist
+			remove_character_flag = single_combat_duel_armor
+			remove_character_flag = sce_needs_forced_recalc_flag
+		}
+		remove_variable = engaged_in_single_combat
+		remove_variable = wc_nd_id
+		remove_variable = wc_nd_opponent
+		remove_variable = wc_nd_finishing
+	}
+}
+
+wc_close_nether_duel_effect = {
+	if = {
+		limit = { exists = scope:wc_nd_match }
+		save_temporary_scope_value_as = { name = wc_nd_cleanup_id value = scope:wc_nd_match }
+		scope:wc_challenger ?= { wc_release_nether_fighter_effect = yes }
+		scope:rival ?= { wc_release_nether_fighter_effect = yes }
+	}
+}
+
+# Can also run in a different event chain (summon, voluntary return, unrelated death).
+wc_interrupt_nether_duel_effect = {
+	if = {
+		limit = { has_variable = wc_nd_id NOT = { has_variable = wc_nd_finishing } }
+		save_temporary_scope_value_as = { name = wc_nd_cleanup_id value = var:wc_nd_id }
+		var:wc_nd_opponent ?= { wc_release_nether_fighter_effect = yes }
+		wc_release_nether_fighter_effect = yes
+	}
+}
+
+wc_leave_nether_meeting_effect = {
+	if = {
+		limit = { exists = var:wc_nd_pending }
+		save_temporary_scope_as = wc_nd_leaving
+		var:wc_nd_pending = {
+			if = {
+				limit = { var:wc_nd_pending ?= scope:wc_nd_leaving }
+				remove_variable = wc_nd_pending
+				remove_variable = wc_nd_phase
+			}
+		}
+	}
+	remove_variable = wc_nd_pending
+	remove_variable = wc_nd_phase
+	clear_variable_list = wc_nd_met
+	wc_interrupt_nether_duel_effect = yes
+}
+
+# One entry point, called on the actual loser, never by a result tooltip.
+wc_nether_final_death_effect = {
+	if = {
+		limit = { this = scope:sc_loser wc_nether_result_valid_trigger = yes }
+		save_scope_value_as = { name = wc_nd_resolved value = yes }
+		# Keep the victor locked during the loser's on_death cleanup.
+		set_variable = { name = wc_nd_finishing value = yes }
+		scope:sc_victor = { set_variable = { name = wc_nd_finishing value = yes } }
+		save_scope_value_as = { name = wc_nd_pool value = 0 }
+		if = {
+			limit = { has_variable = wc_current_mana_variable }
+			save_scope_value_as = { name = wc_nd_pool value = { value = var:wc_current_mana_variable min = 0 } }
+		}
+		if = {
+			limit = {
+				scope:sc_victor = {
+					this = scope:sc_attacker
+					NOT = { has_execute_reason = scope:sc_loser }
+				}
+			}
+			save_scope_value_as = { name = wc_nd_check_kin value = yes }
+		}
+		death = { death_reason = death_nether_duel killer = scope:sc_victor }
+		if = {
+			limit = {
+				is_alive = no
+				scope:sc_victor = {
+					wc_nether_winner_current_trigger = yes
+					var:wc_nd_id ?= scope:wc_nd_match
+					var:wc_nd_finishing ?= yes
+				}
+				NOT = { exists = scope:wc_nd_rewarded }
+			}
+			save_scope_value_as = { name = wc_nd_rewarded value = yes }
+			scope:sc_victor = {
+				demon_hunter_slays_demon_effect = yes
+				if = {
+					limit = { scope:wc_nd_check_kin ?= yes }
+					add_kinslayer_trait_or_nothing_effect = { VICTIM = scope:sc_loser }
+				}
+				save_scope_value_as = { name = wc_nd_gain value = 0 }
+				if = {
+					limit = { has_variable = wc_current_mana_variable }
+					save_scope_value_as = {
+						name = wc_nd_gain
+						value = {
+							value = wc_max_mana_value
+							subtract = var:wc_current_mana_variable
+							min = 0
+							max = scope:wc_nd_pool
+						}
+					}
+					if = {
+						limit = { scope:wc_nd_gain > 0 }
+						wc_apply_mana_change_effect = { CHANGE = add VALUE = scope:wc_nd_gain }
+					}
+				}
+			}
+		}
+		else_if = {
+			limit = { debug_only = yes }
+			if = {
+				limit = { is_alive = yes }
+				debug_log = "0104: death was not confirmed, no reward or retry"
+			}
+			else = { debug_log = "0104: victor no longer in original recovery, no reward" }
+		}
+		wc_close_nether_duel_effect = yes
+		if = {
+			limit = { scope:wc_nd_rewarded ?= yes scope:sc_victor = { wc_nether_winner_current_trigger = yes } }
+			scope:sc_victor = {
+				send_interface_toast = {
+					title = wc_planar_stay.0104.victory
+					left_icon = scope:sc_loser
+					custom_tooltip = wc_planar_stay.0104.gain
+				}
+				wc_process_rebirth_effect = yes
+			}
+		}
+	}
+	else = { wc_close_nether_duel_effect = yes }
+}

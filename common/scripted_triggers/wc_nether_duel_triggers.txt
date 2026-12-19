@@ -1,0 +1,144 @@
+﻿# State alone never authorizes a death.
+wc_can_die_in_nether_trigger = {
+	is_alive = yes
+	has_trait = being_demon
+	is_in_twisting_nether_trigger = yes
+	wc_is_disembodied_trigger = no
+	wc_rebirth_current_trigger = yes
+	var:wc_rebirth_route = flag:demon
+	var:wc_rebirth_stage = flag:reformed
+}
+
+# Match the ordinary single-combat filters except for incapacity due to the plane itself.
+wc_nether_fighter_trigger = {
+	is_adult = yes
+	is_imprisoned = no
+	NAND = { age >= age_70_value prowess < 10 }
+	NOR = {
+		has_trait = pregnant
+		has_trait = incapable
+		has_trait = in_ice_prison
+		has_trait = blind
+		has_variable = wc_nether_source
+		has_variable = wc_body_loss_choice
+	}
+	has_contagious_deadly_disease_trigger = no
+}
+
+wc_nether_free_fighter_trigger = {
+	wc_can_die_in_nether_trigger = yes
+	wc_nether_fighter_trigger = yes
+	can_start_single_combat_banned_checks_trigger = no
+	NOT = { has_variable = wc_nd_id }
+}
+
+# Each side forgets its list on a new life. Only a mutual entry denotes this pair of cycles.
+wc_nether_new_rival_trigger = {
+	this != scope:wc_challenger
+	wc_nether_free_fighter_trigger = yes
+	NOT = { has_variable = wc_nd_pending }
+	save_temporary_scope_as = wc_nd_candidate
+	NAND = {
+		is_target_in_variable_list = { name = wc_nd_met target = scope:wc_challenger }
+		scope:wc_challenger = {
+			is_target_in_variable_list = { name = wc_nd_met target = scope:wc_nd_candidate }
+		}
+	}
+}
+
+wc_nether_fighter_current_trigger = {
+	wc_can_die_in_nether_trigger = yes
+	var:wc_plane_cycle = scope:wc_nd_$SIDE$_plane
+	var:wc_body_cycle = scope:wc_nd_$SIDE$_body
+}
+
+wc_nether_pair_current_trigger = {
+	exists = scope:wc_challenger
+	exists = scope:rival
+	scope:wc_challenger != scope:rival
+	scope:wc_challenger = {
+		wc_nether_fighter_trigger = yes
+		wc_nether_fighter_current_trigger = { SIDE = host }
+	}
+	scope:rival = {
+		wc_nether_fighter_trigger = yes
+		wc_nether_fighter_current_trigger = { SIDE = guest }
+	}
+}
+
+wc_nether_meeting_trigger = {
+	wc_nether_pair_current_trigger = yes
+	scope:wc_challenger = {
+		wc_nether_free_fighter_trigger = yes
+		var:wc_nd_pending ?= scope:rival
+		var:wc_nd_phase ?= flag:$PHASE$
+		OR = { has_relation_rival = scope:rival has_relation_nemesis = scope:rival }
+	}
+	scope:rival = {
+		wc_nether_free_fighter_trigger = yes
+		var:wc_nd_pending ?= scope:wc_challenger
+	}
+}
+
+# This marker survives invalidation and prevents falling back to material combat.
+wc_nether_combat_context_trigger = {
+	OR = {
+		exists = scope:wc_nd_source
+		exists = scope:wc_nd_match
+		exists = scope:wc_nd_accepted
+		AND = { exists = scope:locale scope:locale = flag:wc_twisting_nether }
+	}
+}
+
+wc_nether_duel_valid_trigger = {
+	scope:wc_nd_source ?= flag:challenge_0104
+	scope:wc_nd_accepted ?= yes
+	exists = scope:wc_nd_match
+	NOT = { exists = scope:wc_nd_resolved }
+	scope:fatality = flag:always
+	scope:locale = flag:wc_twisting_nether
+	wc_nether_pair_current_trigger = yes
+	scope:sc_attacker = scope:wc_challenger
+	scope:sc_defender = scope:rival
+	scope:wc_challenger = {
+		var:wc_nd_id ?= scope:wc_nd_match
+		var:wc_nd_opponent ?= scope:rival
+		has_variable = engaged_in_single_combat
+		NOT = { has_variable = wc_nd_finishing }
+	}
+	scope:rival = {
+		var:wc_nd_id ?= scope:wc_nd_match
+		var:wc_nd_opponent ?= scope:wc_challenger
+		has_variable = engaged_in_single_combat
+		NOT = { has_variable = wc_nd_finishing }
+	}
+}
+
+wc_nether_round_allowed_trigger = {
+	trigger_if = {
+		limit = { wc_nether_combat_context_trigger = yes }
+		wc_nether_duel_valid_trigger = yes
+		OR = { this = scope:sc_attacker this = scope:sc_defender }
+	}
+	trigger_else = { always = yes }
+}
+
+wc_nether_result_valid_trigger = {
+	wc_nether_duel_valid_trigger = yes
+	scope:sc_finished ?= yes
+	exists = scope:sc_victor
+	exists = scope:sc_loser
+	OR = {
+		AND = { scope:sc_victor = scope:wc_challenger scope:sc_loser = scope:rival }
+		AND = { scope:sc_victor = scope:rival scope:sc_loser = scope:wc_challenger }
+	}
+}
+
+# The loser may have already passed through on_death by this point.
+wc_nether_winner_current_trigger = {
+	this = scope:sc_victor
+	OR = {
+		AND = { this = scope:wc_challenger wc_nether_fighter_current_trigger = { SIDE = host } }
+		AND = { this = scope:rival wc_nether_fighter_current_trigger = { SIDE = guest } }
+	}
+}

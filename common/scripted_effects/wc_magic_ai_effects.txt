@@ -47,59 +47,8 @@
     }
 }
 
-select_spell_class_ai_effect = { # Stage 3
-
-    save_scope_as = ai_caster
-
-    if = { # Decide to change the caster now!
-        limit = {
-            OR = {
-                has_summoned_demon_trigger = yes
-                has_subjugated_trigger = yes
-            }
-        }
-
-        random_list = {
-            10 = { # Keep as root   
-                save_scope_as = real_caster
-            }
-            10 = {
-                trigger = {
-                    any_relation = {
-                        type = summoned
-                        is_any_spell_castable_trigger = yes
-                    }
-                    NOR = { 
-                        wc_convoke_active_trigger = yes
-                        spell_hack_activated_trigger = yes
-                    }
-                }
-                random_relation = {
-                    type = summoned
-                    limit = { is_any_spell_castable_trigger = yes }
-                    save_scope_as = real_caster
-                }
-            }
-            10 = {
-                trigger = {
-                    any_relation = {
-                        type = thrall
-                        is_any_spell_castable_trigger = yes
-                    }
-                    NOR = { 
-                        wc_convoke_active_trigger = yes
-                        spell_hack_activated_trigger = yes
-                    }
-                }
-                random_relation = {
-                    type = thrall
-                    limit = { is_any_spell_castable_trigger = yes }
-                    save_scope_as = real_caster
-                }
-            }
-        }
-    }
-
+wc_roll_ai_school_effect = {
+    remove_variable = current_spell_class
     if = { # Ryalois: Pulled these conditions out into a separate random_list in case these were supposed to to something in the future and evaluating them only once would improve performance
         limit = {
             always = no # Ryalois: I don't think this really does anything with current implementation as even if a class got picked here it would still fail the check when picking a spell in the next step
@@ -197,6 +146,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Life
             10 = {
                 trigger = {
+                    NOT = { exists = scope:wc_planar_skip_life }
                     can_select_any_spell_in_class_trigger = { CLASS = life }
                 }
                 ai_spell_class_modifier = { CLASS = life }
@@ -219,6 +169,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Disorder
             10 = {
                 trigger = {
+                    NOT = { exists = scope:wc_planar_skip_disorder }
                     can_select_any_spell_in_class_trigger = { CLASS = disorder }
                 }
                 ai_spell_class_modifier = { CLASS = disorder }
@@ -306,13 +257,76 @@ select_spell_class_ai_effect = { # Stage 3
             }
         }
     }
+}
 
+select_spell_class_ai_effect = { # Stage 3
+    # A delayed retry may now be controlled by a player.
+    if = {
+        limit = { is_ai = yes }
+        wc_planar_init_effect = yes
+        wc_start_ai_spell_attempt_effect = yes
+    }
+}
 
+wc_start_ai_spell_attempt_effect = {
+    save_scope_as = ai_caster
+    save_scope_as = real_caster
+    remove_variable = current_spell_name
+
+    if = { # Decide to change the caster now!
+        limit = {
+            OR = {
+                has_summoned_demon_trigger = yes
+                has_subjugated_trigger = yes
+            }
+        }
+
+        random_list = {
+            10 = { # Cast personally
+                save_scope_as = real_caster
+            }
+            10 = {
+                trigger = {
+                    any_relation = {
+                        type = summoned
+                        is_any_spell_castable_trigger = yes
+                    }
+                    NOR = {
+                        wc_convoke_active_trigger = yes
+                        spell_hack_activated_trigger = yes
+                    }
+                }
+                random_relation = {
+                    type = summoned
+                    limit = { is_any_spell_castable_trigger = yes }
+                    save_scope_as = real_caster
+                }
+            }
+            10 = {
+                trigger = {
+                    any_relation = {
+                        type = thrall
+                        is_any_spell_castable_trigger = yes
+                    }
+                    NOR = {
+                        wc_convoke_active_trigger = yes
+                        spell_hack_activated_trigger = yes
+                    }
+                }
+                random_relation = {
+                    type = thrall
+                    limit = { is_any_spell_castable_trigger = yes }
+                    save_scope_as = real_caster
+                }
+            }
+        }
+    }
+
+    wc_roll_ai_school_effect = yes
     if = {
         limit = {
             has_variable = current_spell_class
         }
-        set_last_elemental_type_effect = yes
         if = {
             limit = {
                 debug_only = yes
@@ -324,12 +338,61 @@ select_spell_class_ai_effect = { # Stage 3
         }
         select_spell_ai_effect = yes
     }
+    else = { wc_finish_ai_spell_attempt_effect = yes }
 }
 
-select_spell_ai_effect = { # Stage 4 
-    save_scope_as = real_caster
-    # get_recommended_targets_list = yes
-    # get_targets_amount_effect = yes
+# Only these two schools can be emptied by filtering planar summons.
+# Each failed school is excluded before a redraw. At most two redraws,
+# with no change of caster and no new attempt or recursion.
+wc_ai_prepare_school_effect = {
+    wc_planar_ai_prepare_effect = { SPELL = $SPELL$ }
+    if = {
+        limit = {
+            NOT = {
+                any_in_global_list = {
+                    variable = $SCHOOL$_spells
+                    wc_ai_school_entry_trigger = yes
+                }
+            }
+        }
+        save_scope_value_as = { name = wc_planar_skip_$SCHOOL$ value = yes }
+        wc_clear_planar_evaluation_effect = yes
+        wc_roll_ai_school_effect = yes
+    }
+}
+
+select_spell_ai_effect = { # Stage 4
+    wc_clear_planar_evaluation_effect = yes
+    if = {
+        limit = { var:current_spell_class ?= flag:life }
+        wc_ai_prepare_school_effect = { SCHOOL = life SPELL = summon_from_dream }
+        if = {
+            limit = { var:current_spell_class ?= flag:disorder }
+            wc_ai_prepare_school_effect = { SCHOOL = disorder SPELL = summon_from_nether }
+        }
+    }
+    else_if = {
+        limit = { var:current_spell_class ?= flag:disorder }
+        wc_ai_prepare_school_effect = { SCHOOL = disorder SPELL = summon_from_nether }
+        if = {
+            limit = { var:current_spell_class ?= flag:life }
+            wc_ai_prepare_school_effect = { SCHOOL = life SPELL = summon_from_dream }
+        }
+    }
+    clear_saved_scope = wc_planar_skip_life
+    clear_saved_scope = wc_planar_skip_disorder
+    if = {
+        limit = { has_variable = current_spell_class }
+        set_last_elemental_type_effect = yes
+        wc_draw_ai_spell_effect = yes
+    }
+    else = {
+        wc_clear_planar_evaluation_effect = yes
+        wc_finish_ai_spell_attempt_effect = yes
+    }
+}
+
+wc_draw_ai_spell_effect = {
 
     scope:ai_caster = { # Evaluating caster specific triggers here so that they don't have to be eveluated for every spell
         
@@ -369,12 +432,12 @@ select_spell_ai_effect = { # Stage 4
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root
+                            CASTER = scope:ai_caster
                             SPELL = this
                             CLASS = flag:order
                         }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -387,16 +450,23 @@ select_spell_ai_effect = { # Stage 4
 
                 random_in_global_list = {
                     variable = disorder_spells
+                    limit = { wc_ai_school_entry_trigger = yes }
                     save_scope_as = cur_spell
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root 
+                            CASTER = scope:ai_caster
                             SPELL = this 
                             CLASS = flag:disorder
                         }
+                        # No generic spell-category tags apply to this named summon.
+                        # The common base of one is already included above.
+                        modifier = {
+                            trigger = { this = flag:summon_from_nether }
+                            add = scope:wc_planar_weight_bonus
+                        }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -409,16 +479,23 @@ select_spell_ai_effect = { # Stage 4
 
                 random_in_global_list = {
                     variable = life_spells
+                    limit = { wc_ai_school_entry_trigger = yes }
                     save_scope_as = cur_spell
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root 
+                            CASTER = scope:ai_caster
                             SPELL = this 
-                            CLASS = flag:life 
+                            CLASS = flag:life
+                        }
+                        # No generic spell-category tags apply to this named summon.
+                        # The common base of one is already included above.
+                        modifier = {
+                            trigger = { this = flag:summon_from_dream }
+                            add = scope:wc_planar_weight_bonus
                         }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -435,12 +512,12 @@ select_spell_ai_effect = { # Stage 4
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root 
+                            CASTER = scope:ai_caster
                             SPELL = this 
                             CLASS = flag:death 
                         }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -457,12 +534,12 @@ select_spell_ai_effect = { # Stage 4
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root 
+                            CASTER = scope:ai_caster
                             SPELL = this 
                             CLASS = flag:light 
                         }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -479,12 +556,12 @@ select_spell_ai_effect = { # Stage 4
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root 
+                            CASTER = scope:ai_caster
                             SPELL = this 
                             CLASS = flag:shadow 
                         }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -501,12 +578,12 @@ select_spell_ai_effect = { # Stage 4
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root 
+                            CASTER = scope:ai_caster
                             SPELL = this 
                             CLASS = flag:elemental_air 
                         }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -523,12 +600,12 @@ select_spell_ai_effect = { # Stage 4
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root 
+                            CASTER = scope:ai_caster
                             SPELL = this 
                             CLASS = flag:elemental_earth 
                         }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -545,12 +622,12 @@ select_spell_ai_effect = { # Stage 4
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root 
+                            CASTER = scope:ai_caster
                             SPELL = this 
                             CLASS = flag:elemental_fire 
                         }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -567,12 +644,12 @@ select_spell_ai_effect = { # Stage 4
                     weight = {
                         base =  1
                         ai_spell_modifier = { 
-                            CASTER = root 
+                            CASTER = scope:ai_caster
                             SPELL = this 
                             CLASS = flag:elemental_water 
                         }
                     }
-                    root = { 
+                    scope:ai_caster = {
                         set_variable = {
                             name = current_spell_name
                             value = scope:cur_spell
@@ -606,7 +683,19 @@ select_spell_ai_effect = { # Stage 4
                 add = 1
             }
         }
-        select_spell_rank_ai_effect = yes
+        if = {
+            limit = { wc_is_planar_spell_trigger = { SPELL = var:current_spell_name } }
+            wc_planar_ai_cast_effect = yes
+        }
+        else = {
+            wc_clear_planar_evaluation_effect = yes
+            save_scope_as = real_caster
+            select_spell_rank_ai_effect = yes
+        }
+    }
+    else = {
+        wc_clear_planar_evaluation_effect = yes
+        wc_finish_ai_spell_attempt_effect = yes
     }
 }
 
@@ -1773,6 +1862,10 @@ cast_spell_effect_ai = { # Stage 8
             days = { 1 7 }
         }
     }
+    wc_finish_ai_spell_attempt_effect = yes
+}
+
+wc_finish_ai_spell_attempt_effect = {
     remove_variable = current_secondary_interaction
     remove_variable = current_secondary_interaction_target
     remove_variable = casting_on_behalf
