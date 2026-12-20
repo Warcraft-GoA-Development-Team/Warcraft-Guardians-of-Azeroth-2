@@ -795,10 +795,104 @@ wc_ai_spell_competition_penalty = {
     }
 }
 
-# Preserve uniform random selection among equally contested titles.
+# Title scope. Consecration uses the actual caster to determine its effect
+# (cast_consecration_effect), while strategic value belongs to the requester.
+wc_ai_territory_side_value = {
+    value = 0
+    if = {
+        limit = {
+            OR = {
+                scope:caster = { has_variable = spell_is_helpful }
+                scope:caster.var:current_spell_name = flag:blessed_bastion
+                AND = {
+                    scope:caster.var:current_spell_name = flag:consecration
+                    OR = {
+                        holder = scope:caster
+                        holder.liege ?= scope:caster
+                        holder.top_liege ?= scope:caster
+                    }
+                }
+            }
+        }
+        if = {
+            limit = { holder = { wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_territory_side } } }
+            add = 30
+        }
+    }
+    else_if = {
+        limit = {
+            OR = {
+                scope:caster = { has_variable = spell_is_harmful }
+                scope:caster.var:current_spell_name = flag:consecration
+            }
+        }
+        if = {
+            limit = { holder = { wc_ai_territory_friendly_trigger = yes } }
+            # Duchies count friendly fire county by county below.
+            if = {
+                limit = { tier < tier_duchy }
+                subtract = 30
+            }
+        }
+        else_if = {
+            limit = { holder = { wc_ai_territory_enemy_trigger = yes } }
+            add = 30
+        }
+    }
+}
+
+# Capital and personal-domain bonuses apply once per title. In a split duchy,
+# count development only from relevant counties and penalize all friendly hits.
+wc_ai_territory_value = {
+    value = wc_ai_territory_side_value
+    if = {
+        limit = { holder = scope:wc_ai_title_owner }
+        add = 20
+    }
+    if = {
+        limit = { tier = tier_barony }
+        if = {
+            limit = { scope:wc_ai_title_owner.capital_barony ?= this }
+            add = 30
+        }
+        add = county.development_level
+    }
+    else_if = {
+        limit = { tier = tier_county }
+        if = {
+            limit = { scope:wc_ai_title_owner.capital_county ?= this }
+            add = 30
+        }
+        add = development_level
+    }
+    else_if = {
+        limit = { tier = tier_duchy }
+        if = {
+            limit = { scope:wc_ai_title_owner.capital_county.duchy ?= this }
+            add = 30
+        }
+        every_de_jure_county = {
+            limit = { exists = holder }
+            if = {
+                limit = {
+                    scope:caster = { has_variable = spell_is_harmful }
+                    holder = { wc_ai_territory_friendly_trigger = yes }
+                }
+                subtract = 30
+            }
+            else_if = {
+                limit = { holder = { wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_title_owner } } }
+                add = 10
+                add = development_level
+            }
+        }
+    }
+}
+
 # Map the minimum accepted score of -25 to a positive weight.
 wc_ai_concrete_target_weight = {
     value = scope:wc_ai_owner_score
+    add = wc_ai_territory_value
     subtract = wc_ai_spell_competition_penalty
     add = 26
     min = 0
