@@ -917,65 +917,102 @@ apply_character_force_of_nature_effect = {
 
 cast_rewilding_effect = {
     get_recipient_effect = { SPELL = rewilding }
-    save_scope_as = caster
-    scope:this_recipient ?= {
-        add_character_flag  = {
-            flag = rewilding_recently
-            years = 25
+    if = {
+        limit = {
+            exists = scope:this_recipient
+            NOT = { var:should_reflect ?= yes }
+            wc_rewilding_target_trigger = { TARGET = scope:this_recipient }
         }
-        show_as_tooltip = { rewilding_effect_actual = yes }
-    }
-    trigger_event = {
-        id = wc_magic_spell_events.4000
+        # Snapshot both sides before changing any county. The caster determines
+        # strength, the initiator receives the development and personal rewards.
+        save_temporary_scope_value_as = {
+            name = wc_rewilding_rate
+            value = scope:real_caster.wc_spell_rewilding_decrease_percentage_value
+        }
+        set_local_variable = { name = wc_rewilding_supply value = 0 }
+        set_local_variable = { name = wc_rewilding_room value = 0 }
+        scope:this_recipient = {
+            every_sub_realm_county = {
+                limit = {
+                    wc_rewilding_county_loss > 0
+                    wc_rewilding_county_trigger = { SIDE = scope:this_recipient OTHER = scope:initiator }
+                }
+                add_to_temporary_list = wc_rewilding_sources
+                change_local_variable = { name = wc_rewilding_supply add = wc_rewilding_county_loss }
+            }
+        }
+        scope:initiator = {
+            every_sub_realm_county = {
+                limit = {
+                    development_level < max_development_level
+                    wc_rewilding_county_trigger = { SIDE = scope:initiator OTHER = scope:this_recipient }
+                }
+                add_to_temporary_list = wc_rewilding_destinations
+                change_local_variable = { name = wc_rewilding_room add = wc_rewilding_county_room }
+            }
+        }
+        save_scope_value_as = {
+            name = wc_rewilding_amount
+            value = {
+                value = local_var:wc_rewilding_supply
+                max = local_var:wc_rewilding_room
+            }
+        }
+        wc_rewilding_summary_effect = yes
+        if = {
+            limit = { scope:wc_rewilding_amount > 0 }
+            hidden_effect = {
+                wc_rewilding_distribute_effect = {
+                    COUNTIES = wc_rewilding_sources
+                    TOTAL = local_var:wc_rewilding_supply
+                    WEIGHT = wc_rewilding_county_loss
+                    SIGN = -1
+                }
+                wc_rewilding_distribute_effect = {
+                    COUNTIES = wc_rewilding_destinations
+                    TOTAL = local_var:wc_rewilding_room
+                    WEIGHT = wc_rewilding_county_room
+                    SIGN = 1
+                }
+                scope:this_recipient = { add_character_flag = { flag = rewilding_recently years = 25 } }
+                scope:initiator = { trigger_event = { id = wc_magic_spell_events.4000 } }
+                scope:this_recipient = { trigger_event = { id = wc_magic_spell_events.4001 } }
+            }
+        }
     }
 }
 
-rewilding_effect_actual = {
-    custom_tooltip = {
-        text = wc_rewilding_tt
-        every_held_title = {
-            limit = {
-                tier = tier_county
-            }
-            change_development_level = wc_spell_rewilding_decrease_points
-            scope:caster = {
-                change_variable = {
-                    name = rewilding_count
-                    add = prev.wc_spell_rewilding_decrease_points
+# Split one integer budget proportionally. Recalculate each share from the
+# remaining weight so the last county receives the exact rounding remainder.
+wc_rewilding_distribute_effect = {
+    set_local_variable = { name = wc_rewilding_left value = scope:wc_rewilding_amount }
+    set_local_variable = { name = wc_rewilding_weight_left value = $TOTAL$ }
+    every_in_list = {
+        list = $COUNTIES$
+        if = {
+            limit = { local_var:wc_rewilding_left > 0 local_var:wc_rewilding_weight_left > 0 }
+            save_temporary_scope_value_as = {
+                name = wc_rewilding_share
+                value = {
+                    value = local_var:wc_rewilding_left
+                    multiply = $WEIGHT$
+                    divide = local_var:wc_rewilding_weight_left
+                    round = yes
+                    max = $WEIGHT$
                 }
             }
-        }
-        every_vassal_or_below = {
-            every_held_title = {
-                limit = {
-                    tier = tier_county
-                }
-                change_development_level = wc_spell_rewilding_decrease_points
-                scope:caster = {
-                    change_variable = {
-                        name = rewilding_count
-                        add = prev.wc_spell_rewilding_decrease_points
-                    }
-                }
-            }
-        }
-        scope:caster = {
-            every_held_title = {
-                limit = {
-                    tier = tier_county
-                }
-                change_development_level = wc_spell_rewilding_decrease_points_inverse
-            }
-            every_vassal_or_below = {
-                every_held_title = {
-                    limit = {
-                        tier = tier_county
-                    }
-                    change_development_level = wc_spell_rewilding_decrease_points_inverse
-                }
+            change_local_variable = { name = wc_rewilding_weight_left subtract = $WEIGHT$ }
+            if = {
+                limit = { scope:wc_rewilding_share > 0 }
+                change_local_variable = { name = wc_rewilding_left subtract = scope:wc_rewilding_share }
+                change_development_level = { value = scope:wc_rewilding_share multiply = $SIGN$ }
             }
         }
     }
+}
+
+wc_rewilding_summary_effect = {
+    custom_tooltip = wc_rewilding_tt
     custom_tooltip = wc_rewilding_tt_2
 }
 

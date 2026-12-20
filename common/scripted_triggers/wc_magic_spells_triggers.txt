@@ -3631,13 +3631,12 @@ satisfy_spell_triggers_character = {
             wc_mind_blast_target_trigger = { TARGET = $TARGET$ }
         }
     } 
+    trigger_else_if = {
+        limit = { $SPELL$ = flag:rewilding }
+        wc_rewilding_target_trigger = { TARGET = $TARGET$ }
+    }
     trigger_else_if = { # Target must be landed
-        limit = {
-            OR = {
-                $SPELL$ = flag:twisted_chains
-                $SPELL$ = flag:rewilding
-            }
-        }
+        limit = { $SPELL$ = flag:twisted_chains }
         $TARGET$ ?= {
             is_landed = yes
         }
@@ -3887,13 +3886,9 @@ satisfy_spell_in_class_triggers_character = {
     trigger_else_if = {
         limit = { $CLASS$ = flag:life }
 
-        trigger_if = { # Target must be landed
-            limit = {
-                $SPELL$ = flag:rewilding
-            }
-            $TARGET$ ?= {
-                is_landed = yes
-            }
+        trigger_if = {
+            limit = { $SPELL$ = flag:rewilding }
+            wc_rewilding_target_trigger = { TARGET = $TARGET$ }
         }
         trigger_else_if = { # Target must have some kind of illness or poison
             limit = {
@@ -4366,6 +4361,57 @@ wc_spell_county_target_trigger = {
         exists = title_province
     }
     trigger_else = { always = yes }
+}
+
+# When the realms overlap, reserve the smaller sub-realm for its own side.
+# No county can be both a source and a destination of the same transfer.
+wc_rewilding_county_trigger = {
+    trigger_if = {
+        limit = { $OTHER$ = { is_vassal_or_below_of = $SIDE$ } }
+        holder = {
+            NOT = { wc_ai_territory_in_realm_trigger = { RULER = $OTHER$ } }
+        }
+    }
+}
+
+wc_rewilding_beneficiary_trigger = {
+    is_alive = yes
+    is_landed = yes
+    any_sub_realm_county = { development_level < max_development_level }
+}
+
+# Caster scope. Freeze TARGET before evaluating either realm (TARGET can be prev).
+wc_rewilding_target_trigger = {
+    exists = $TARGET$
+    $TARGET$ = { save_temporary_scope_as = wc_rewilding_victim }
+    save_temporary_scope_value_as = { name = wc_rewilding_rate value = wc_spell_rewilding_decrease_percentage_value }
+    trigger_if = {
+        limit = { scope:caster ?= this exists = scope:initiator }
+        scope:initiator = { save_temporary_scope_as = wc_rewilding_owner }
+    }
+    trigger_else = { root = { save_temporary_scope_as = wc_rewilding_owner } }
+    scope:wc_rewilding_victim = {
+        is_alive = yes
+        is_landed = yes
+        NOR = {
+            this = scope:wc_rewilding_owner
+            this = prev
+            has_character_flag = rewilding_recently
+            has_trait = ice_block
+        }
+        any_sub_realm_county = {
+            wc_rewilding_county_loss > 0
+            wc_rewilding_county_trigger = { SIDE = scope:wc_rewilding_victim OTHER = scope:wc_rewilding_owner }
+        }
+    }
+    scope:wc_rewilding_owner = {
+        is_alive = yes
+        is_landed = yes
+        any_sub_realm_county = {
+            development_level < max_development_level
+            wc_rewilding_county_trigger = { SIDE = scope:wc_rewilding_owner OTHER = scope:wc_rewilding_victim }
+        }
+    }
 }
 
 # Blessed Bastion protects the initiator's realm, even if a court mage casts it.
@@ -4882,6 +4928,10 @@ wc_ai_selectable_spell_trigger = {
             spell_hack_activated_trigger = yes
         }
         can_select_spell_trigger = { SPELL = scope:wc_ai_candidate_spell }
+        trigger_if = {
+            limit = { scope:wc_ai_candidate_spell = flag:rewilding wc_ai_selecting_cast_trigger = yes }
+            scope:initiator = { wc_rewilding_beneficiary_trigger = yes }
+        }
         trigger_if = {
             limit = { scope:wc_ai_candidate_spell = flag:crimson_binding wc_ai_selecting_cast_trigger = yes }
             scope:initiator = {
