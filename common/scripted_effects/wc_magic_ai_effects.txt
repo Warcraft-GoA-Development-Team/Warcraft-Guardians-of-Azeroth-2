@@ -1405,6 +1405,102 @@ wc_ai_select_mind_blast_target_effect = {
     }
 }
 
+# Caster scope. Keep the existing competition weight and never pick a title twice.
+wc_ai_pick_spell_title_effect = {
+    random_in_list = {
+        variable = target_titles
+        limit = {
+            save_temporary_scope_as = wc_ai_candidate
+            scope:caster = {
+                NOT = { is_target_in_variable_list = { name = spell_targets_list target = scope:wc_ai_candidate } }
+            }
+            NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+            wc_ai_concrete_target_weight >= 1
+        }
+        weight = { base = 0 modifier = { add = wc_ai_concrete_target_weight } }
+        save_scope_as = spell_target
+        scope:caster = {
+            if = {
+                limit = { var:current_target_type = flag:title }
+                set_variable = { name = spell_recipient value = scope:spell_target }
+            }
+            else = {
+                add_to_variable_list = { name = spell_targets_list target = scope:spell_target }
+            }
+        }
+    }
+}
+
+# Caster scope. get_titles_list_effect rebuilds target_titles for original_recipient.
+# Keep that owner only if at least one of their titles was actually selected.
+wc_ai_try_owner_titles_effect = {
+    get_titles_list_effect = yes
+    if = {
+        limit = { has_variable_list = target_titles }
+        wc_ai_pick_spell_title_effect = yes
+        if = {
+            limit = {
+                var:current_target_type = flag:title_list
+                var:targets_amount > 1
+                any_in_list = { variable = spell_targets_list }
+            }
+            while = {
+                count = { value = var:targets_amount subtract = 1 }
+                wc_ai_pick_spell_title_effect = yes
+            }
+        }
+    }
+    if = {
+        limit = {
+            NOR = {
+                exists = var:spell_recipient
+                any_in_list = { variable = spell_targets_list }
+            }
+        }
+        remove_variable = original_recipient
+        clear_saved_scope = spell_target
+        clear_variable_list = target_titles
+    }
+}
+
+# Rank distinct owners once. Do not expand any more realms after the first success.
+wc_ai_select_spell_titles_effect = {
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    clear_variable_list = spell_targets_list
+    every_in_list = {
+        variable = recommended_targets_list
+        if = {
+            limit = {
+                is_landed = yes
+                NOT = { is_in_list = wc_ai_title_owners }
+            }
+            add_to_temporary_list = wc_ai_title_owners
+        }
+    }
+    ordered_in_list = {
+        list = wc_ai_title_owners
+        order_by = ai_spell_target_character_modifier_value
+        max = 3
+        check_range_bounds = no
+        if = {
+            limit = { NOT = { exists = scope:caster.var:original_recipient } }
+            save_temporary_scope_value_as = { name = wc_ai_owner_score value = ai_spell_target_character_modifier_value }
+            if = {
+                limit = { scope:wc_ai_owner_score >= -25 }
+                scope:caster = {
+                    set_variable = { name = original_recipient value = prev }
+                    wc_ai_try_owner_titles_effect = yes
+                }
+            }
+        }
+    }
+    if = {
+        limit = { exists = var:original_recipient }
+        add_to_recently_casted_list_effect = { TARGET = var:original_recipient }
+    }
+}
+
 wc_ai_select_non_army_target_effect = {
 
     scope:caster = { # Evaluating spell types here so that they don't have to be eveluated for every recommended target
@@ -1487,39 +1583,25 @@ wc_ai_select_non_army_target_effect = {
         else_if = {
             limit = {
                 OR = {
-                    var:current_target_type = flag:character
                     var:current_target_type = flag:title
                     var:current_target_type = flag:title_list
                 }
             }
+            wc_ai_select_spell_titles_effect = yes
+        }
+        else_if = {
+            limit = { var:current_target_type = flag:character }
             ordered_in_list = {
-                # weight = {
-                #     base =  1
-                #     ai_spell_target_character_modifier = { TARGET = scope:spell_target CASTER = scope:caster SPELL = var:current_spell_name }
-                # }
                 variable = recommended_targets_list
-                # For title spells this list contains owners. Check the actual target below.
                 limit = {
-                    trigger_if = {
-                        limit = { scope:caster.var:current_target_type = flag:character }
-                        NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
-                    }
+                    NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
                 }
                 order_by = ai_spell_target_character_modifier_value
                 save_scope_as = spell_target
                 if = {
-                    limit = {
-                        ai_spell_target_character_modifier_value >= -25
-                    }
-                    if = {
-                        limit = { NOT = { scope:caster.var:current_target_type = flag:character } }
-                        save_temporary_scope_value_as = { name = wc_ai_owner_score value = ai_spell_target_character_modifier_value }
-                    }
+                    limit = { ai_spell_target_character_modifier_value >= -25 }
                     scope:caster = {
-                        set_variable = {
-                            name = spell_recipient
-                            value = scope:spell_target
-                        }
+                        set_variable = { name = spell_recipient value = scope:spell_target }
                         add_to_recently_casted_list_effect = { TARGET = scope:spell_target }
                     }
                 }
@@ -1576,68 +1658,6 @@ wc_ai_select_non_army_target_effect = {
             remove_variable = magic_user_elemental_water
             remove_variable = magic_user_elemental_earth
             remove_variable = magic_user_elemental_air
-        }
-
-        if = {
-            limit = {
-                var:current_target_type = flag:title
-                exists = var:spell_recipient
-            }
-            set_variable = {
-                name = original_recipient
-                value = var:spell_recipient
-            }
-            remove_variable = spell_recipient
-            get_titles_list_effect = yes
-            random_in_list = {
-                weight = { base = 0 modifier = { add = wc_ai_concrete_target_weight } }
-                variable = target_titles
-                limit = {
-                    NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
-                    wc_ai_concrete_target_weight >= 1
-                }
-                save_scope_as = spell_target
-                scope:caster = {
-                    set_variable = {
-                        name = spell_recipient
-                        value = scope:spell_target
-                    }
-                }
-            }
-        }
-        else_if = {
-            limit = {
-                var:current_target_type = flag:title_list
-                exists = var:spell_recipient
-            }
-            set_variable = {
-                name = original_recipient
-                value = var:spell_recipient
-            }
-            remove_variable = spell_recipient
-            get_titles_list_effect = yes
-            while = {
-                count = var:targets_amount
-                random_in_list = {
-                    limit = {
-                        save_temporary_scope_as = wc_ai_candidate
-                        scope:caster = {
-                            NOT = { is_target_in_variable_list = { name = spell_targets_list target = scope:wc_ai_candidate } }
-                        }
-                        NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
-                        wc_ai_concrete_target_weight >= 1
-                    }
-                    weight = { base = 0 modifier = { add = wc_ai_concrete_target_weight } }
-                    variable = target_titles
-                    save_scope_as = spell_target
-                    scope:caster = {
-                        add_to_variable_list = {
-                            name = spell_targets_list
-                            target = scope:spell_target
-                        }
-                    }
-                }
-            }
         }
     }
 }
