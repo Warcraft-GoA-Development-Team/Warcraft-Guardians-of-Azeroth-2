@@ -271,10 +271,29 @@ backdraft_proc_effect = {
     if = { limit = { flag:$TYPE$ = flag:poop }} # error supress
 }
 
+# Title scope. The dispatcher changes real_caster to the trap owner,
+# so read the finished spell from the original caster (the on_action root).
+wc_consume_backdraft_effect = {
+    var:backdraft_monitor ?= {
+        if = {
+            limit = { is_alive = yes }
+            execute_scoped_spell_effect = {
+                SPELL = root.var:casted_spell
+                EFFECT = backdraft_proc_effect
+            }
+            remove_list_variable = { name = backdraft_observer_list target = prev }
+            root = { save_scope_as = real_caster }
+        }
+    }
+    remove_variable = backdraft_monitor
+}
+
 backdraft_check_effect = {
     ## BACKDRAFT
     if = {
         limit = {
+            is_alive = yes
+            exists = var:casted_spell
             OR = { # is it the required spell type
                 var:casted_class = flag:elemental_fire
                 var:casted_class = flag:elemental_earth
@@ -286,48 +305,23 @@ backdraft_check_effect = {
             # The spell is not backdraft itself
             NOT = { var:casted_spell = flag:backdraft }
         }
-		# If a barony has backdraft, and also it's county, it will remove from the barony first.
-        if = {
-            limit = { # If the title itself has backdraft BARONY or COUNTY
-                scope:current_target_title = {
-                    has_variable = backdraft_monitor
-                }
+        # A stale barony trap from an old save must not hide a live county trap.
+        scope:current_target_title ?= {
+            if = {
+                limit = { wc_has_living_backdraft_monitor_trigger = yes }
+                wc_consume_backdraft_effect = yes
             }
-            scope:current_target_title = {
-                var:backdraft_monitor = {
-                    execute_scoped_spell_effect = {
-                        SPELL = scope:real_caster.var:casted_spell
-                        EFFECT = backdraft_proc_effect
-                    }
-					remove_list_variable = {
-						name = backdraft_observer_list
-						target = scope:current_target_title 
-					}
-                }
+            else = {
                 remove_variable = backdraft_monitor
-            }
-        }
-        else_if = { # If a county has backdraft, but the barony is the target DOES not have it
-            limit = {
-                scope:current_target_title = {
-                    tier = tier_barony
-                }
-                scope:current_target_title.county = {
-                    has_variable = backdraft_monitor
-                }
-            }
-            scope:current_target_title.county = {
-                var:backdraft_monitor = {
-                    execute_scoped_spell_effect = {
-                        SPELL = scope:real_caster.var:casted_spell
-                        EFFECT = backdraft_proc_effect
+                if = {
+                    limit = { tier = tier_barony }
+                    county ?= {
+                        if = {
+                            limit = { has_variable = backdraft_monitor }
+                            wc_consume_backdraft_effect = yes
+                        }
                     }
-                    remove_list_variable = {
-						name = backdraft_observer_list
-						target = scope:current_target_title.county
-					}
                 }
-                remove_variable = backdraft_monitor
             }
         }
     }
