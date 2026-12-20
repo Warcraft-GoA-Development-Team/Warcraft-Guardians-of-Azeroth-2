@@ -633,6 +633,94 @@ wc_convoke_active_trigger = {
     exists = var:using_convoke
 }
 
+wc_portal_needs_route_trigger = {
+    spell_hack_activated_trigger = no
+    wc_presence_of_mind_activated_trigger = no
+    wc_reverse_causality_activated_trigger = no
+}
+
+# Portal destinations are barony titles, never raw province scopes.
+wc_portal_destination_trigger = {
+    tier = tier_barony
+    exists = title_province
+    exists = county
+    title_province = { is_sea_province = no }
+}
+
+# Character or army scope. A move inside the same county would do nothing.
+wc_portal_can_move_trigger = {
+    exists = location
+    NOT = { location.county ?= $DEST$.county }
+}
+
+wc_portal_character_trigger = {
+    is_alive = yes
+    is_commanding_army = no
+    NOT = { has_trait = ice_block }
+    NOT = { has_character_flag = recently_teleported }
+}
+
+wc_portal_travel_trigger = {
+    exists = current_travel_plan.next_destination_province.barony
+    current_travel_plan.next_destination_province.barony = { wc_portal_destination_trigger = yes }
+    wc_portal_can_move_trigger = { DEST = current_travel_plan.next_destination_province.barony }
+    current_travel_plan = {
+        exists = travel_plan_owner
+        travel_plan_owner = { wc_portal_character_trigger = yes }
+        NOT = { any_entourage_character = { has_character_flag = recently_teleported } }
+    }
+}
+
+# Use one set of checks for the selection and the saved cast. A travelling
+# party can only advance to its own next stop, even if a map target was set.
+wc_portal_route_valid_trigger = {
+    trigger_if = {
+        limit = { $RANK$ = 1 $SINGLE$ ?= { is_travelling = yes } }
+        $SINGLE$ = { wc_portal_character_trigger = yes wc_portal_travel_trigger = yes }
+        trigger_if = {
+            limit = { always = $ACTIVE$ }
+            var:wc_portal_journey ?= $SINGLE$.current_travel_plan
+            $DEST$ ?= $SINGLE$.current_travel_plan.next_destination_province.barony
+        }
+    }
+    trigger_else = {
+        trigger_if = {
+            limit = { always = $ACTIVE$ }
+            NOT = { has_variable = wc_portal_journey }
+        }
+        exists = $DEST$
+        $DEST$ = {
+            wc_portal_destination_trigger = yes
+            save_temporary_scope_as = wc_portal_endpoint
+        }
+        trigger_if = {
+            limit = { $RANK$ = 3 }
+            exists = $SINGLE$.army_owner
+            $SINGLE$ = {
+                is_army_in_combat = no
+                wc_portal_can_move_trigger = { DEST = scope:wc_portal_endpoint }
+                NOT = { army_commander ?= { has_character_flag = recently_teleported } }
+            }
+        }
+        trigger_else_if = {
+            limit = { $RANK$ = 2 }
+            any_in_list = {
+                variable = $GROUP$
+                wc_portal_character_trigger = yes
+                is_travelling = no
+                wc_portal_can_move_trigger = { DEST = scope:wc_portal_endpoint }
+            }
+        }
+        trigger_else = {
+            exists = $SINGLE$
+            $SINGLE$ = {
+                wc_portal_character_trigger = yes
+                wc_portal_can_move_trigger = { DEST = scope:wc_portal_endpoint }
+            }
+        }
+    }
+}
+
 all_requirements_for_casting_satisfied_trigger = {
 	has_variable = current_spell_name
 	has_variable = current_spell_rank
@@ -774,16 +862,12 @@ all_requirements_for_casting_satisfied_trigger = {
             limit = {
                 root.var:real_caster.var:current_spell_name ?= flag:create_portal
             }
-            exists = var:create_portal_destination
-            NOR = {
-                AND = {
-                    var:current_spell_rank = 1
-                    var:spell_recipient = { is_travelling = yes }
-                }
-                AND = {
-                    var:current_spell_rank = 3
-                    var:spell_recipient = { is_army_in_combat = yes }
-                }
+            wc_portal_route_valid_trigger = {
+                RANK = var:current_spell_rank
+                SINGLE = var:spell_recipient
+                GROUP = spell_targets_list
+                DEST = var:create_portal_destination
+                ACTIVE = no
             }
         }
         trigger_else = { always = yes }
@@ -4674,6 +4758,10 @@ wc_ai_selectable_spell_trigger = {
             spell_hack_activated_trigger = yes
         }
         can_select_spell_trigger = { SPELL = scope:wc_ai_candidate_spell }
+        trigger_if = {
+            limit = { scope:wc_ai_candidate_spell = flag:create_portal wc_portal_needs_route_trigger = yes }
+            exists = scope:wc_portal_best_destination
+        }
         # Used for both the school check and the actual spell roll. Spell Hack only learns it.
         trigger_if = {
             limit = { scope:wc_ai_candidate_spell = flag:mind_blast spell_hack_activated_trigger = no }

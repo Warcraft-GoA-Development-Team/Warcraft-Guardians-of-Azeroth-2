@@ -102,6 +102,18 @@ wc_run_ai_spell_attempt_effect = {
     save_scope_as = real_caster
     set_variable = { name = real_caster value = this }
     remove_variable = current_spell_name
+    if = {
+        limit = {
+            OR = {
+                is_known_spell_trigger = { SPELL = flag:create_portal }
+                wc_convoke_active_trigger = yes
+            }
+            wc_portal_needs_route_trigger = yes
+            can_select_spell_trigger = { SPELL = flag:create_portal }
+            has_sufficient_mana_for_spell_trigger = { SPELL = create_portal }
+        }
+        wc_ai_plan_portal_effect = yes
+    }
     remove_variable = current_spell_class
     if = {
         limit = {
@@ -780,6 +792,10 @@ select_spell_rank_ai_effect = { # Stage 5
         var:current_spell_name = { save_temporary_scope_as = spell_being_ranked }
         set_basic_spell_rank_effect = yes
         if = {
+            limit = { var:current_spell_name = flag:create_portal wc_portal_needs_route_trigger = yes }
+            set_variable = { name = current_spell_rank value = scope:wc_portal_best_rank }
+        }
+        else_if = {
             limit = {
                 spell_has_ranks_trigger = { SPELL = var:current_spell_name }
                 OR = {
@@ -1634,6 +1650,10 @@ wc_ai_select_non_army_target_effect = {
 
 select_target_ai_effect = { # Stage 6
     if = {
+        limit = { var:current_spell_name = flag:create_portal wc_portal_needs_route_trigger = yes }
+        wc_ai_apply_portal_plan_effect = yes
+    }
+    else_if = {
         limit = { wc_ai_army_target_type_trigger = { TYPE = var:current_target_type } }
         if = {
             limit = { spell_hack_activated_trigger = no exists = scope:wc_ai_army_side }
@@ -2014,6 +2034,8 @@ remove_magic_variables = {
     remove_variable = original_recipient
     remove_variable = spellbook_type_view
     clear_variable_list = spell_targets_list
+    remove_variable = create_portal_destination
+    remove_variable = current_destination
     remove_variable = previous_target
     clear_variable_list = target_titles
 
@@ -2064,3 +2086,276 @@ ai_check_channeled_spells_effect = {
 }
 
 # TODO_MAGIC_AI: Exceptions for Raise dead?
+
+# Plan once per attempt, before the school roll. Keep the winning rank and
+# barony together; no selection variables are touched if another spell wins.
+wc_ai_plan_portal_effect = {
+    save_temporary_scope_value_as = { name = wc_portal_best_score value = 0 }
+    scope:initiator = { wc_ai_offer_travel_portal_effect = { SCORE = 200 } }
+    if = {
+        limit = { this != scope:initiator }
+        wc_ai_offer_travel_portal_effect = { SCORE = 175 }
+    }
+
+    # A courtier acts for their own court. A camp has a physical home too.
+    scope:initiator = {
+        if = {
+            limit = { is_ruler = no is_courtier = yes exists = employer }
+            employer = { save_temporary_scope_as = wc_portal_court }
+        }
+        else = { save_temporary_scope_as = wc_portal_court }
+    }
+    scope:wc_portal_court = {
+        if = {
+            limit = { is_landless_ruler = yes exists = domicile.domicile_location.barony }
+            domicile.domicile_location.barony = { save_temporary_scope_as = wc_portal_home }
+        }
+        else = { capital_barony ?= { save_temporary_scope_as = wc_portal_home } }
+        if = {
+            limit = {
+                exists = scope:wc_portal_home
+                scope:wc_portal_home = { wc_portal_destination_trigger = yes }
+                is_ai = yes
+            }
+            if = {
+                limit = {
+                    is_landed = yes
+                    is_at_war = yes
+                    is_travelling = no
+                    NOT = { exists = involved_activity }
+                    wc_ai_portal_person_trigger = yes
+                    wc_ai_portal_distance_trigger = { DEST = scope:wc_portal_home }
+                    capital_province = {
+                        any_army_in_location = {
+                            is_army_in_siege = yes
+                            army_owner = { is_at_war_with = scope:wc_portal_court }
+                        }
+                    }
+                }
+                wc_ai_offer_portal_effect = { SCORE = 200 RANK = 1 DEST = scope:wc_portal_home }
+            }
+            every_courtier = { wc_ai_offer_return_portal_effect = yes }
+            every_courtier_away = { wc_ai_offer_return_portal_effect = yes }
+            if = {
+                limit = {
+                    any_in_list = { list = wc_portal_returnees count >= 2 }
+                    scope:caster = { has_unlocked_spell_rank_trigger = { SPELL = flag:create_portal SPELL_RANK = flag:rank_2 } }
+                }
+                if = {
+                    limit = { any_in_list = { list = wc_portal_returnees count >= 3 } }
+                    wc_ai_offer_portal_effect = { SCORE = 150 RANK = 2 DEST = scope:wc_portal_home }
+                }
+                else = { wc_ai_offer_portal_effect = { SCORE = 100 RANK = 2 DEST = scope:wc_portal_home } }
+            }
+        }
+    }
+    if = {
+        limit = {
+            has_unlocked_spell_rank_trigger = { SPELL = flag:create_portal SPELL_RANK = flag:rank_3 }
+            scope:wc_ai_army_side = { is_ai = yes is_at_war = yes }
+        }
+        scope:wc_ai_army_side = { wc_ai_plan_military_portal_effect = yes }
+    }
+}
+
+# Candidate scope. Break ties in favor of moving a group instead of one member.
+wc_ai_offer_portal_effect = {
+    save_temporary_scope_value_as = { name = wc_portal_offer_rank value = $RANK$ }
+    if = {
+        limit = {
+            OR = {
+                scope:wc_portal_best_score < $SCORE$
+                AND = { scope:wc_portal_best_score = $SCORE$ scope:wc_portal_offer_rank = 2 }
+            }
+        }
+        save_temporary_scope_value_as = { name = wc_portal_best_score value = $SCORE$ }
+        save_temporary_scope_value_as = { name = wc_portal_best_rank value = $RANK$ }
+        $DEST$ = { save_temporary_scope_as = wc_portal_best_destination }
+        save_temporary_scope_as = wc_portal_best_target
+    }
+}
+
+wc_ai_offer_travel_portal_effect = {
+    if = {
+        limit = {
+            is_travelling = yes
+            wc_ai_portal_person_trigger = yes
+            wc_portal_travel_trigger = yes
+            current_travel_plan = {
+                travel_plan_owner = { is_ai = yes }
+                NOT = { any_entourage_character = { is_ai = no } }
+            }
+            current_travel_plan.next_destination_province.barony = { save_temporary_scope_as = wc_portal_stop }
+            wc_ai_portal_distance_trigger = { DEST = scope:wc_portal_stop }
+        }
+        wc_ai_offer_portal_effect = { SCORE = $SCORE$ RANK = 1 DEST = current_travel_plan.next_destination_province.barony }
+    }
+}
+
+wc_ai_offer_return_portal_effect = {
+    if = {
+        limit = {
+            is_ruler = no
+            is_travelling = no
+            NOT = { exists = involved_activity }
+            exists = location
+            NOT = { is_in_list = wc_portal_returnees }
+            wc_ai_portal_distance_trigger = { DEST = scope:wc_portal_home }
+            wc_ai_portal_person_trigger = yes
+        }
+        add_to_temporary_list = wc_portal_returnees
+        if = {
+            limit = { has_court_position = court_caster_court_position }
+            wc_ai_offer_portal_effect = { SCORE = 100 RANK = 1 DEST = scope:wc_portal_home }
+        }
+        else_if = {
+            limit = { is_close_family_of = scope:wc_portal_court }
+            wc_ai_offer_portal_effect = { SCORE = 75 RANK = 1 DEST = scope:wc_portal_home }
+        }
+    }
+}
+
+wc_ai_apply_portal_plan_effect = {
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    clear_variable_list = spell_targets_list
+    set_variable = { name = create_portal_destination value = scope:wc_portal_best_destination }
+    if = {
+        limit = { var:current_spell_rank = 2 }
+        ordered_in_list = {
+            list = wc_portal_returnees
+            max = 3
+            check_range_bounds = no
+            order_by = {
+                value = 0
+                if = { limit = { has_court_position = court_caster_court_position } add = 100 }
+                else_if = { limit = { is_close_family_of = scope:wc_portal_court } add = 75 }
+            }
+            scope:caster = { add_to_variable_list = { name = spell_targets_list target = prev } }
+        }
+    }
+    else = {
+        scope:wc_portal_best_target = { save_scope_as = spell_target }
+        set_variable = { name = spell_recipient value = scope:spell_target }
+        if = {
+            limit = { var:current_spell_rank = 3 }
+            set_variable = { name = original_recipient value = scope:spell_target.army_owner }
+        }
+    }
+}
+
+# Realm scope. Look only at armies and objectives in current wars. Keep the
+# departure list separate from destinations: a stack in battle can receive aid.
+wc_ai_plan_military_portal_effect = {
+    wc_ai_collect_portal_forces_effect = yes
+    every_war_ally = { wc_ai_collect_portal_forces_effect = yes }
+    if = {
+        limit = { any_in_list = { list = wc_portal_forces count >= 1 } }
+        every_war_enemy = {
+            every_army = {
+                limit = { army_owner = prev wc_ai_portal_siege_trigger = yes }
+                location.barony ?= {
+                    if = {
+                        limit = { this = scope:wc_ai_army_side.capital_barony }
+                        wc_ai_offer_landing_effect = { SCORE = 300 }
+                    }
+                    else = { wc_ai_offer_landing_effect = { SCORE = 200 } }
+                }
+            }
+        }
+        wc_ai_offer_reinforcements_effect = yes
+        every_war_ally = { wc_ai_offer_reinforcements_effect = yes }
+        every_character_war = {
+            limit = { is_attacker = scope:wc_ai_army_side }
+            casus_belli = {
+                every_target_title = {
+                    if = {
+                        limit = { tier <= tier_county }
+                        title_province ?= {
+                            if = {
+                                limit = { is_occupied = no }
+                                barony ?= { wc_ai_offer_landing_effect = { SCORE = 150 } }
+                            }
+                        }
+                    }
+                    else = {
+                        title_capital_county.title_province ?= {
+                            if = {
+                                limit = { is_occupied = no }
+                                barony ?= { wc_ai_offer_landing_effect = { SCORE = 150 } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+wc_ai_collect_portal_forces_effect = {
+    if = {
+        limit = {
+            is_ai = yes
+            wc_ai_army_owner_trigger = { TYPE = flag:friendly_army }
+        }
+        every_army = {
+            limit = {
+                army_owner = prev
+                is_army_in_siege = no
+                wc_ai_valid_spell_army_trigger = { SPELL = flag:create_portal }
+                NOT = { target_has_max_stacks_trigger = { SPELL = flag:create_portal } }
+            }
+            add_to_temporary_list = wc_portal_forces
+        }
+    }
+}
+
+wc_ai_offer_reinforcements_effect = {
+    every_army = {
+        limit = { army_owner = prev exists = location.barony }
+        if = {
+            limit = {
+                is_army_in_combat = yes
+                involved_combat_side = {
+                    is_combat_side_retreating = no
+                    is_combat_side_pursuing = no
+                    side_army_size < enemy_side.side_army_size
+                }
+            }
+            location.barony = { wc_ai_offer_landing_effect = { SCORE = 250 } }
+        }
+        else_if = {
+            limit = { is_army_in_combat = no army_owner != scope:wc_ai_army_side }
+            location.barony = { wc_ai_offer_landing_effect = { SCORE = 100 } }
+        }
+    }
+}
+
+# Barony scope. Compare the arriving force plus the friendly troops already
+# there with the opposition. Avoid unrelated battles and repeat moves.
+wc_ai_offer_landing_effect = {
+    if = {
+        limit = {
+            scope:wc_portal_best_score < $SCORE$
+            wc_ai_portal_landing_trigger = yes
+        }
+        save_temporary_scope_as = wc_portal_landing
+        title_province = {
+            save_temporary_scope_value_as = {
+                name = wc_portal_deficit
+                value = wc_ai_portal_landing_deficit
+            }
+        }
+        ordered_in_list = {
+            list = wc_portal_forces
+            limit = {
+                wc_ai_portal_distance_trigger = { DEST = scope:wc_portal_landing }
+                army_size > scope:wc_portal_deficit
+            }
+            position = 0
+            check_range_bounds = no
+            order_by = army_size
+            wc_ai_offer_portal_effect = { SCORE = $SCORE$ RANK = 3 DEST = scope:wc_portal_landing }
+        }
+    }
+}

@@ -1190,213 +1190,125 @@ cast_blizzard_effect = {
     }
 }
 
-cast_create_portal_effect = {
-    get_recipient_effect = { SPELL = create_portal }
+wc_clear_portal_cast_effect = {
+    remove_variable = wc_portal_cast_destination
+    remove_variable = wc_portal_journey
+}
 
+# The spellbook can be closed or reused before the next spell tick.
+wc_snapshot_portal_effect = {
+    wc_clear_portal_cast_effect = yes
     if = {
-        limit = {
-            OR = {
-                AND = {
-                    exists = var:spellbook_open
-                    var:current_spell_rank = 1
-                }
-                var:create_portal_rank ?= 1
-            }
-            scope:this_recipient ?= { is_travelling = yes }
-        }
-        set_variable = {
-            name = create_portal_destination
-            value = scope:this_recipient.current_travel_plan.final_destination_province
+        limit = { var:current_spell_rank = 1 var:spell_recipient ?= { is_travelling = yes } }
+        set_variable = { name = wc_portal_journey value = var:spell_recipient.current_travel_plan }
+        set_variable = { name = wc_portal_cast_destination value = var:wc_portal_journey.next_destination_province.barony }
+    }
+    else_if = {
+        limit = { exists = var:create_portal_destination }
+        set_variable = { name = wc_portal_cast_destination value = var:create_portal_destination }
+    }
+    remove_variable = create_portal_destination
+    remove_variable = current_destination
+}
+
+cast_create_portal_effect = {
+    # Use the saved payload for a real cast, and the current selection for its preview.
+    if = {
+        limit = { exists = var:wc_portal_cast_destination }
+        var:wc_portal_cast_destination = { save_scope_as = portal_destination }
+        wc_resolve_portal_effect = {
+            RANK = var:create_portal_rank SINGLE = var:create_portal_recipient GROUP = create_portal_targets_list
         }
     }
+    else_if = {
+        limit = { var:current_spell_rank ?= 1 var:spell_recipient ?= { is_travelling = yes } }
+        var:spell_recipient = { save_scope_as = this_recipient }
+        custom_tooltip = WC_TRAVEL_ENTOURAGE_TOOLTIP
+    }
+    else_if = {
+        limit = { exists = var:create_portal_destination }
+        var:create_portal_destination = { save_scope_as = portal_destination }
+        wc_resolve_portal_effect = {
+            RANK = var:current_spell_rank SINGLE = var:spell_recipient GROUP = spell_targets_list
+        }
+    }
+}
 
+wc_resolve_portal_effect = {
     if = {
-        limit = {
-            exists = var:create_portal_destination
-        }
-        var:create_portal_destination ?= {
-            save_scope_as = portal_destination
-        }
-        if = { # Armies - tooltip
-            limit = {
-                var:current_spell_rank = 3
-                exists = scope:this_recipient
-            }
-            scope:this_recipient = {
+        limit = { $RANK$ = 3 }
+        $SINGLE$ ?= {
+            if = {
+                limit = { is_army_in_combat = no }
                 teleport_army_effect = { DESTINATION = scope:portal_destination }
             }
         }
-        else_if = { # Armies - real
-            limit = {
-                exists = scope:this_recipient
-                var:create_portal_rank ?= 3
-            }
-            scope:this_recipient = {
-                teleport_army_effect = { DESTINATION = scope:portal_destination }
-            }
-            remove_variable = current_destination
+    }
+    else_if = {
+        limit = { $RANK$ = 2 }
+        every_in_list = {
+            variable = $GROUP$
+            limit = { wc_portal_character_trigger = yes }
+            teleport_character_effect = { DESTINATION = scope:portal_destination GROUP_CAST = yes }
         }
-        else_if = { # Multiple characters - tooltip
-            limit = { has_variable_list = spell_targets_list }
-            every_in_list = {
-                variable = spell_targets_list
-                save_scope_as = this_recipient 
-                teleport_character_effect = { DESTINATION = scope:portal_destination }
-            }
-        }
-        else_if = { # Multiple characters - real
-            limit = { 
-                has_variable_list = create_portal_targets_list
-                var:create_portal_rank ?= 2
-            }
-            every_in_list = {
-                variable = create_portal_targets_list
-                save_scope_as = this_recipient 
-                teleport_character_effect = { DESTINATION = scope:portal_destination }
-            }
-            remove_variable = current_destination
-        }
-        else_if = { # Character- tooltip
-            limit = {
-                var:current_spell_rank ?= 1
-                exists = scope:this_recipient
-            }
-            if = {
-                limit = {
-                    scope:this_recipient = { is_travelling = yes }
-                }
-                custom_tooltip = WC_TRAVEL_ENTOURAGE_TOOLTIP
-            }
-            scope:this_recipient = {
-                teleport_character_effect = { DESTINATION = scope:portal_destination }
-            }
-            if = {
-                limit = {
-                    has_variable = create_portal_rank
-                }
-                remove_variable = current_destination
-            }
-        }
-        else_if = { # Character - real
-            limit = { 
-                var:create_portal_rank ?= 1
-                exists = var:create_portal_recipient
-            }
-            scope:this_recipient = {
-                teleport_character_effect = { DESTINATION = scope:portal_destination }
-            }
-            if = {
-                limit = {
-                    has_variable = create_portal_rank
-                }
-                remove_variable = current_destination
-            }
-        }
+    }
+    else_if = {
+        limit = { $RANK$ = 1 }
+        $SINGLE$ ?= { teleport_character_effect = { DESTINATION = scope:portal_destination GROUP_CAST = no } }
     }
 }
 
 teleport_character_effect = {
     save_scope_as = portal_recipient
+    save_scope_as = this_recipient
     if = {
-        limit = {
-            location.county = $DESTINATION$.county
-        }
+        limit = { location.county ?= $DESTINATION$.county }
         custom_tooltip = wc_spell_create_portal_tt_not
     }
-    else = {
-        set_variable = {
-            name = create_portal_location
-            value = scope:portal_recipient.location
-        }
-        if = {
-            limit = {
-                is_commanding_army = yes
-                NOR = {
-                    var:create_portal_rank ?= 3
-                    var:current_spell_rank ?= 3
+    else_if = {
+        limit = { is_commanding_army = yes }
+        custom_tooltip = WC_ARMY_TOOLTIP_BAD
+    }
+    else_if = {
+        limit = { is_travelling = yes always = $GROUP_CAST$ }
+        custom_tooltip = WC_TRAVEL_ENTOURAGE_TOOLTIP_BAD
+    }
+    else_if = {
+        limit = { is_travelling = yes wc_portal_travel_trigger = yes }
+        custom_tooltip = WC_TRAVEL_ENTOURAGE_TOOLTIP
+        custom_tooltip = {
+            text = wc_spell_create_portal_tt_entourage
+            current_travel_plan = {
+                # The owner is not part of every_entourage_character. Let the
+                # travel system handle movement, arrival events and later stops.
+                travel_plan_owner = { add_character_flag = { flag = recently_teleported months = 6 } }
+                every_entourage_character = {
+                    add_character_flag = { flag = recently_teleported months = 6 }
                 }
+                add_destination_progress = { days = 100000 }
             }
-            custom_tooltip = WC_ARMY_TOOLTIP_BAD
-        }
-        else_if = {
-            limit = {
-                is_travelling = yes
-                OR = {
-                    var:create_portal_rank ?= 2
-                    var:current_spell_rank ?= 2
-                }
-            }
-            custom_tooltip = WC_TRAVEL_ENTOURAGE_TOOLTIP_BAD
-        }
-        else_if = {
-            limit = {
-                is_travelling = yes
-                OR = {
-                    var:create_portal_rank ?= 1
-                    var:current_spell_rank ?= 1
-                }
-            }
-            custom_tooltip = {
-                text = wc_spell_create_portal_tt_entourage
-                current_travel_plan = {
-                    every_entourage_character = {
-                        set_variable = {
-                            name = create_portal_location
-                            value = scope:portal_recipient.location
-                        }
-                        set_location = {
-                            location = $DESTINATION$.title_province
-                            stick_to_location = yes
-                        }
-                        add_character_flag = {
-                            flag = recently_teleported
-                            months = 6
-                        }
-                    }
-                    add_destination_progress = {
-                        days = 100000
-                    }
-                }
-            }
-        }
-        else_if = {
-            limit = {
-                is_landless_ruler = yes
-            }
-            custom_tooltip = {
-                text = wc_spell_create_portal_tt_landless_adventurer
-                set_variable = {
-                    name = landless_adventurer_portal_location
-                    value = scope:this_recipient.location
-                }
-                domicile ?= { move_domicile = $DESTINATION$.title_province }
-                set_location = {
-                    location = $DESTINATION$.title_province
-                    stick_to_location = yes
-                }
-                add_character_flag = {
-                    flag = recently_teleported
-                    months = 6
-                }
-            }
-            custom_tooltip = WC_TELEPORT_TOOLTIP_CD
-        }
-        else = {
-            custom_tooltip = {
-                text = wc_spell_create_portal_tt
-                set_location = {
-                    location = $DESTINATION$.title_province
-                    stick_to_location = yes
-                }
-                add_character_flag = {
-                    flag = recently_teleported
-                    months = 6
-                }
-            }
-            custom_tooltip = WC_TELEPORT_TOOLTIP_CD
         }
     }
+    else_if = {
+        limit = { is_travelling = no }
+        set_variable = { name = create_portal_location value = location }
+        if = {
+            limit = { is_landless_ruler = yes }
+            custom_tooltip = {
+                text = wc_spell_create_portal_tt_landless_adventurer
+                set_variable = { name = landless_adventurer_portal_location value = location }
+                domicile ?= { move_domicile = $DESTINATION$.title_province }
+            }
+        }
+        else = { custom_tooltip = wc_spell_create_portal_tt }
+        hidden_effect = {
+            set_location = { location = $DESTINATION$.title_province stick_to_location = yes }
+            add_character_flag = { flag = recently_teleported months = 6 }
+        }
+        custom_tooltip = WC_TELEPORT_TOOLTIP_CD
+    }
 }
+
 
 teleport_army_effect = {
     save_scope_as = army_recipient
@@ -1410,7 +1322,7 @@ teleport_army_effect = {
         custom_tooltip = wc_spell_create_portal_tt_army_warning
         custom_tooltip = {
            text = wc_spell_create_portal_tt_army
-            army_commander = {
+            army_commander ?= {
                 save_scope_as = portal_recipient
                 add_character_flag = {
                     flag = recently_teleported
