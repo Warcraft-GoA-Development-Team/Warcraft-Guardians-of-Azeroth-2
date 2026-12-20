@@ -899,6 +899,36 @@ spell_cast_effect = {
             add_to_variable_list = { name = wc_seduction_casters target = prev }
         }
     }
+    else_if = {
+        limit = {
+            OR = {
+                NOT = { wc_spell_has_no_stacks_trigger = { SPELL = flag:$SPELL$ } }
+                spell_is_dispel_type_trigger = { SPELL = flag:$SPELL$ }
+            }
+        }
+        # Dead recipients cannot store variables. Only resurrection casters
+        # use this fallback, and only while they are actually casting.
+        if = {
+            limit = { OR = { flag:$SPELL$ = flag:raise_dead flag:$SPELL$ = flag:supreme_raise_dead } }
+            if = {
+                limit = { NOT = { is_target_in_global_variable_list = { name = wc_resurrection_casters target = this } } }
+                add_to_global_variable_list = { name = wc_resurrection_casters target = this }
+            }
+        }
+        else_if = {
+            limit = { OR = { var:$SPELL$_target_type = flag:character var:$SPELL$_target_type = flag:character_list } }
+            var:$SPELL$_recipient ?= { wc_link_incoming_caster_effect = { KIND = character } }
+            every_in_list = { variable = $SPELL$_targets_list wc_link_incoming_caster_effect = { KIND = character } }
+        }
+        else_if = {
+            limit = { OR = { var:$SPELL$_target_type = flag:title var:$SPELL$_target_type = flag:title_list } }
+            var:$SPELL$_recipient ?= { wc_link_incoming_caster_effect = { KIND = title } }
+            every_in_list = { variable = $SPELL$_targets_list wc_link_incoming_caster_effect = { KIND = title } }
+        }
+        else = {
+            var:$SPELL$_recipient ?= { wc_link_incoming_caster_effect = { KIND = army } }
+        }
+    }
 
     # Biome attunement terrain check
     if = {
@@ -1419,6 +1449,7 @@ add_spell_progression_effect = {
                 name = current_spells_casting
                 target = flag:$SPELL$
             }
+            wc_prune_incoming_casts_effect = yes
 
             set_variable = spell_complete
 
@@ -2080,6 +2111,59 @@ add_spell_progression_effect_elemental = {
     remove_variable = spell_complete
 }
 
+# One link per caster and target, even when several spells are in flight.
+# The reverse list allows cleanup on death without scanning other characters.
+wc_link_incoming_caster_effect = {
+    if = {
+        limit = {
+            trigger_if = { limit = { flag:$KIND$ = flag:character } is_alive = yes }
+            NOT = { is_target_in_variable_list = { name = wc_incoming_casters target = prev } }
+        }
+        add_to_variable_list = { name = wc_incoming_casters target = prev }
+        prev = { add_to_variable_list = { name = wc_pending_$KIND$_targets target = prev } }
+    }
+}
+
+# Call after removing the finished or cancelled spell from current_spells_casting.
+wc_prune_incoming_casts_effect = {
+    if = {
+        limit = {
+            is_target_in_global_variable_list = { name = wc_resurrection_casters target = this }
+            OR = {
+                is_alive = no
+                NOR = {
+                    is_casting_spell_trigger = { SPELL = flag:raise_dead }
+                    is_casting_spell_trigger = { SPELL = flag:supreme_raise_dead }
+                }
+            }
+        }
+        remove_list_global_variable = { name = wc_resurrection_casters target = this }
+    }
+    wc_prune_cast_targets_effect = { KIND = character }
+    wc_prune_cast_targets_effect = { KIND = title }
+    wc_prune_cast_targets_effect = { KIND = army }
+}
+
+wc_prune_cast_targets_effect = {
+    every_in_list = {
+        variable = wc_pending_$KIND$_targets
+        limit = {
+            save_temporary_scope_as = wc_competition_target
+            prev = {
+                OR = {
+                    is_alive = no
+                    NOT = { wc_casting_at_candidate_trigger = { COMPETING = no } }
+                }
+            }
+        }
+        if = {
+            limit = { trigger_if = { limit = { flag:$KIND$ = flag:character } is_alive = yes } }
+            remove_list_variable = { name = wc_incoming_casters target = prev }
+        }
+        prev = { remove_list_variable = { name = wc_pending_$KIND$_targets target = prev } }
+    }
+}
+
 wc_stop_tracking_seduction_effect = {
     var:seduction_recipient ?= {
         remove_list_variable = { name = wc_seduction_casters target = prev }
@@ -2088,6 +2172,7 @@ wc_stop_tracking_seduction_effect = {
 
 wc_spell_death_maintenence_effect = {
     wc_stop_tracking_seduction_effect = yes
+    wc_prune_incoming_casts_effect = yes
     if = {
         limit = { has_variable = wc_summon_caster }
         wc_end_summon_order_effect = yes
@@ -3070,6 +3155,7 @@ cancel_cast_effect = {
         name = current_spells_casting
         target = flag:$SPELL$
     }
+    wc_prune_incoming_casts_effect = yes
 
     if = {
         limit = {

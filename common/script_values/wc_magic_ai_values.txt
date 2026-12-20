@@ -679,6 +679,17 @@ ai_spell_target_character_modifier_value = {
     ## ELEMENTAL WATER
     ## ELEMENTAL EARTH
     ## ELEMENTAL AIR
+
+    # For title and army spells, score competition on the concrete target instead.
+    if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_target_type = flag:character
+                scope:caster.var:current_target_type = flag:character_list
+            }
+        }
+        subtract = wc_ai_spell_competition_penalty
+    }
 }
 # Scope is a potential target. Use their opinion of the beneficiary.
 wc_ai_seduction_score = {
@@ -707,9 +718,83 @@ wc_ai_seduction_score = {
         limit = { opinion = { target = scope:wc_seduction_master value >= 100 } }
         subtract = 100
     }
-    # One penalty per target regardless of the number of competing casts.
+    subtract = wc_ai_spell_competition_penalty
+}
+
+# One penalty per other living caster, even if several of their spells share
+# the same dispel cooldown. Seduction keeps its existing list for old saves.
+wc_ai_spell_competition_penalty = {
+    value = 0
     if = {
-        limit = { wc_has_incoming_seduction_trigger = yes }
-        subtract = 100
+        limit = { scope:caster.var:current_spell_name = flag:seduction }
+        every_in_list = {
+            variable = wc_seduction_casters
+            limit = {
+                this != scope:caster
+                is_alive = yes
+                var:seduction_recipient ?= prev
+                is_casting_spell_trigger = { SPELL = flag:seduction }
+            }
+            add = 100
+        }
     }
+    else_if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_spell_name = flag:raise_dead
+                scope:caster.var:current_spell_name = flag:supreme_raise_dead
+            }
+        }
+        every_in_global_list = {
+            variable = wc_resurrection_casters
+            limit = {
+                this != scope:caster
+                is_alive = yes
+                OR = {
+                    AND = {
+                        is_casting_spell_trigger = { SPELL = flag:raise_dead }
+                        var:raise_dead_recipient ?= prev
+                    }
+                    AND = {
+                        is_casting_spell_trigger = { SPELL = flag:supreme_raise_dead }
+                        var:supreme_raise_dead_recipient ?= prev
+                    }
+                }
+            }
+            add = 100
+        }
+    }
+    else_if = {
+        limit = {
+            trigger_if = {
+                limit = {
+                    OR = {
+                        scope:caster.var:current_target_type = flag:character
+                        scope:caster.var:current_target_type = flag:character_list
+                    }
+                }
+                is_alive = yes
+            }
+            has_variable_list = wc_incoming_casters
+        }
+        every_in_list = {
+            variable = wc_incoming_casters
+            limit = {
+                this != scope:caster
+                is_alive = yes
+                prev = { save_temporary_scope_as = wc_competition_target }
+                wc_casting_at_candidate_trigger = { COMPETING = yes }
+            }
+            add = 100
+        }
+    }
+}
+
+# Preserve uniform random selection among equally contested titles/armies.
+# Map the minimum accepted score of -25 to a positive weight.
+wc_ai_concrete_target_weight = {
+    value = scope:wc_ai_owner_score
+    subtract = wc_ai_spell_competition_penalty
+    add = 26
+    min = 0
 }
