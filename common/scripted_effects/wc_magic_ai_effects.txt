@@ -103,6 +103,17 @@ wc_run_ai_spell_attempt_effect = {
     set_variable = { name = real_caster value = this }
     remove_variable = current_spell_name
     remove_variable = current_spell_class
+    if = {
+        limit = {
+            OR = {
+                is_known_spell_trigger = { SPELL = flag:mind_blast }
+                wc_convoke_active_trigger = yes
+            }
+            spell_hack_activated_trigger = no
+            can_select_spell_trigger = { SPELL = flag:mind_blast }
+        }
+        wc_ai_prepare_mind_blast_effect = yes
+    }
     if = { # Ryalois: Pulled these conditions out into a separate random_list in case these were supposed to to something in the future and evaluating them only once would improve performance
         limit = {
             always = no # Ryalois: I don't think this really does anything with current implementation as even if a class got picked here it would still fail the check when picking a spell in the next step
@@ -1326,6 +1337,64 @@ wc_ai_select_seduction_target_effect = {
     }
 }
 
+# CK3 only enumerates outgoing hooks. Share the reverse lookup across casters;
+# only the list of potential holders is cached, never the hook or its strength.
+wc_ai_prepare_mind_blast_effect = {
+    if = {
+        limit = { NOT = { has_global_variable = wc_ai_mind_blast_cache_ready } }
+        every_living_character = {
+            limit = { any_hooked_character = { always = yes } }
+            add_to_global_variable_list = { name = wc_ai_mind_blast_holders target = this days = 30 }
+        }
+        set_global_variable = { name = wc_ai_mind_blast_cache_ready value = yes days = 30 }
+    }
+    if = {
+        limit = { has_global_variable_list = wc_ai_mind_blast_holders }
+        every_in_global_list = {
+            variable = wc_ai_mind_blast_holders
+            limit = { is_alive = yes has_hook = scope:caster }
+            wc_ai_offer_mind_blast_target_effect = yes
+        }
+    }
+    every_secret = {
+        every_secret_knower = { wc_ai_offer_mind_blast_target_effect = yes }
+    }
+}
+
+# Candidate scope. Both paths use the same range and threat checks as the cast.
+wc_ai_offer_mind_blast_target_effect = {
+    if = {
+        limit = {
+            is_alive = yes
+            this != scope:caster
+            NOT = { is_in_list = wc_ai_mind_blast_candidates }
+            NOT = { has_trait = ice_block }
+            save_temporary_scope_as = wc_ai_mind_blast_candidate
+            scope:caster = {
+                satisfy_spell_triggers_character = { SPELL = flag:mind_blast TARGET = scope:wc_ai_mind_blast_candidate }
+            }
+        }
+        add_to_temporary_list = wc_ai_mind_blast_candidates
+    }
+}
+
+wc_ai_select_mind_blast_target_effect = {
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    ordered_in_list = {
+        list = wc_ai_mind_blast_candidates
+        order_by = wc_ai_mind_blast_score
+        if = {
+            limit = { wc_ai_mind_blast_score >= -25 }
+            save_scope_as = spell_target
+            scope:caster = {
+                set_variable = { name = spell_recipient value = scope:spell_target }
+                add_to_recently_casted_list_effect = { TARGET = scope:spell_target }
+            }
+        }
+    }
+}
+
 wc_ai_select_non_army_target_effect = {
 
     scope:caster = { # Evaluating spell types here so that they don't have to be eveluated for every recommended target
@@ -1570,6 +1639,10 @@ select_target_ai_effect = { # Stage 6
             limit = { spell_hack_activated_trigger = no exists = scope:wc_ai_army_side }
             wc_ai_select_spell_army_effect = yes
         }
+    }
+    else_if = {
+        limit = { var:current_spell_name = flag:mind_blast spell_hack_activated_trigger = no }
+        wc_ai_select_mind_blast_target_effect = yes
     }
     else = { wc_ai_select_non_army_target_effect = yes }
 
