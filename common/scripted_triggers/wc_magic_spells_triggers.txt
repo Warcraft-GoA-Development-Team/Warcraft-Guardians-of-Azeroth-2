@@ -1506,18 +1506,9 @@ target_has_max_stacks_trigger = {
         has_character_modifier = wc_strangulate_modifier
     }
     trigger_else_if = {
-        limit = {
-            $SPELL$ = flag:crimson_binding
-        } # has modifier
-        OR = {
-            root = { 
-                custom_description = {
-                    text = wc_spell_active_character_trigger
-                    has_variable = crimson_binding_target
-                }
-            }
-            has_character_modifier = wc_crimson_binding_modifier
-        }
+        limit = { $SPELL$ = flag:crimson_binding }
+        # The protected character is checked separately from the prisoner's stacks.
+        has_character_modifier = wc_crimson_binding_modifier
     }
     trigger_else_if = {
         limit = {
@@ -3541,12 +3532,8 @@ satisfy_spell_triggers_character = {
         }
     }
     trigger_else_if = {
-        limit = {
-            $SPELL$ = flag:crimson_binding
-        } # Target has positive physical trait that the caster doesn't
-        $TARGET$ ?= {
-            is_imprisoned_by = root
-        }
+        limit = { $SPELL$ = flag:crimson_binding }
+        wc_crimson_binding_target_trigger = { TARGET = $TARGET$ }
     }
     trigger_else_if = {
         limit = {
@@ -3956,12 +3943,8 @@ satisfy_spell_in_class_triggers_character = {
         limit = { $CLASS$ = flag:death }
 
         trigger_if = {
-            limit = {
-                $SPELL$ = flag:crimson_binding
-            } # Target has positive physical trait that the caster doesn't
-            $TARGET$ ?= {
-                is_imprisoned_by = root
-            }
+            limit = { $SPELL$ = flag:crimson_binding }
+            wc_crimson_binding_target_trigger = { TARGET = $TARGET$ }
         }
         trigger_else_if = {
             limit = {
@@ -4605,6 +4588,61 @@ wc_improved_body_target_trigger = {
     }
 }
 
+# Character protected by the ritual. Release after completion does not end the bond.
+# Old saves have the timed modifier but no reverse link on the prisoner.
+wc_has_active_crimson_binding_trigger = {
+    exists = var:crimson_binding_target
+    var:crimson_binding_target = {
+        is_alive = yes
+        this != prev
+        has_character_modifier = wc_crimson_binding_modifier
+        trigger_if = {
+            limit = { has_variable = wc_crimson_binding_owner }
+            var:wc_crimson_binding_owner ?= prev
+        }
+    }
+}
+
+# Prisoner scope. The requester supplies the prisoner, the mage supplies the range.
+wc_crimson_binding_prisoner_trigger = {
+    is_alive = yes
+    is_imprisoned_by = $OWNER$
+    NOR = {
+        this = $OWNER$
+        this = $CASTER$
+        has_trait = ice_block
+        has_character_modifier = wc_crimson_binding_modifier
+    }
+}
+
+# Caster scope. The spellbook runs with the player as root. The AI and
+# delayed casts have explicit roles. Freeze relative targets before switching scope.
+wc_crimson_binding_target_trigger = {
+    exists = $TARGET$
+    $TARGET$ = { save_temporary_scope_as = wc_binding_prisoner }
+    save_temporary_scope_as = wc_binding_mage
+    trigger_if = {
+        limit = { scope:caster ?= this exists = scope:initiator }
+        scope:initiator = { save_temporary_scope_as = wc_binding_owner }
+    }
+    trigger_else = { root = { save_temporary_scope_as = wc_binding_owner } }
+    scope:wc_binding_owner = {
+        is_alive = yes
+        wc_has_active_crimson_binding_trigger = no
+    }
+    scope:wc_binding_prisoner = {
+        wc_crimson_binding_prisoner_trigger = { OWNER = scope:wc_binding_owner CASTER = scope:wc_binding_mage }
+    }
+}
+
+# Prisoner scope. Apply the same cutoff before rolling a spell and ranking targets.
+wc_ai_crimson_binding_candidate_trigger = {
+    wc_crimson_binding_prisoner_trigger = { OWNER = scope:initiator CASTER = scope:caster }
+    save_temporary_scope_as = wc_binding_candidate
+    scope:caster = { in_diplomatic_range_trigger = { target = scope:wc_binding_candidate } }
+    wc_ai_crimson_binding_score >= -25
+}
+
 # Prisoner scope. Use the same eligibility check before both rolls and at
 # selection. Keep the usual -25 cutoff, using the caster's opinion alone.
 wc_ai_improved_body_candidate_trigger = {
@@ -4844,6 +4882,13 @@ wc_ai_selectable_spell_trigger = {
             spell_hack_activated_trigger = yes
         }
         can_select_spell_trigger = { SPELL = scope:wc_ai_candidate_spell }
+        trigger_if = {
+            limit = { scope:wc_ai_candidate_spell = flag:crimson_binding wc_ai_selecting_cast_trigger = yes }
+            scope:initiator = {
+                wc_has_active_crimson_binding_trigger = no
+                any_prisoner = { wc_ai_crimson_binding_candidate_trigger = yes }
+            }
+        }
         trigger_if = {
             limit = { scope:wc_ai_candidate_spell = flag:blessed_bastion }
             scope:initiator = { wc_bastion_available_trigger = yes }
