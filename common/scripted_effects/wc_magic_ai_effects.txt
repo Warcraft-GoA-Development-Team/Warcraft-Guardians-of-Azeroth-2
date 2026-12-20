@@ -97,6 +97,7 @@ select_spell_class_ai_effect = { # Stage 3
 }
 
 wc_run_ai_spell_attempt_effect = {
+    wc_ai_resolve_army_side_effect = yes
     # The spellbook and shared spell effects still read these aliases.
     save_scope_as = real_caster
     set_variable = { name = real_caster value = this }
@@ -1204,6 +1205,80 @@ get_armies_list_effect = {
     }
 }
 
+# Resolve the war participant without changing who pays for or casts the spell.
+# Rebuild this scope on delayed ticks from the stored initiator, not the last AI roll.
+wc_ai_resolve_army_side_effect = {
+    clear_saved_scope = wc_ai_army_side
+    if = {
+        limit = { is_ai = yes exists = scope:initiator scope:initiator = { is_alive = yes is_ai = yes } }
+        if = {
+            limit = { this = scope:initiator exists = commanding_army.army_owner }
+            commanding_army.army_owner = { save_scope_as = wc_ai_army_side }
+        }
+        else_if = {
+            limit = { this = scope:initiator exists = knight_army.army_owner }
+            knight_army.army_owner = { save_scope_as = wc_ai_army_side }
+        }
+        else = {
+            scope:initiator = {
+                if = {
+                    limit = { is_ruler = no is_courtier = yes exists = employer }
+                    employer = { save_scope_as = wc_ai_army_side }
+                }
+                else = { save_scope_as = wc_ai_army_side }
+            }
+        }
+    }
+}
+
+# Check the owner once, then offer their individual field armies.
+wc_ai_collect_spell_armies_effect = {
+    if = {
+        limit = {
+            NOT = { is_in_list = wc_ai_checked_army_owners }
+            wc_ai_army_owner_trigger = { TYPE = scope:caster.var:current_target_type }
+        }
+        add_to_temporary_list = wc_ai_checked_army_owners
+        every_army = {
+            limit = {
+                army_owner = prev
+                wc_ai_valid_spell_army_trigger = { SPELL = scope:caster.var:current_spell_name }
+                NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+            }
+            add_to_temporary_list = wc_ai_spell_armies
+        }
+    }
+}
+
+wc_ai_select_spell_army_effect = {
+    remove_variable = original_recipient
+    remove_variable = spell_recipient
+    scope:wc_ai_army_side = {
+        if = {
+            limit = { NOT = { scope:caster.var:current_target_type = flag:enemy_army } }
+            wc_ai_collect_spell_armies_effect = yes
+            every_war_ally = { wc_ai_collect_spell_armies_effect = yes }
+        }
+        if = {
+            limit = { NOT = { scope:caster.var:current_target_type = flag:friendly_army } }
+            every_war_enemy = { wc_ai_collect_spell_armies_effect = yes }
+        }
+    }
+    ordered_in_list = {
+        list = wc_ai_spell_armies
+        order_by = wc_ai_spell_army_score
+        if = {
+            limit = { wc_ai_spell_army_score >= -25 }
+            save_scope_as = spell_target
+            scope:caster = {
+                set_variable = { name = original_recipient value = scope:spell_target.army_owner }
+                set_variable = { name = spell_recipient value = scope:spell_target }
+                add_to_recently_casted_list_effect = { TARGET = scope:spell_target.army_owner }
+            }
+        }
+    }
+}
+
 wc_ai_offer_seduction_target_effect = {
     scope:caster = {
         if = {
@@ -1251,7 +1326,7 @@ wc_ai_select_seduction_target_effect = {
     }
 }
 
-select_target_ai_effect = { # Stage 6
+wc_ai_select_non_army_target_effect = {
 
     scope:caster = { # Evaluating spell types here so that they don't have to be eveluated for every recommended target
         
@@ -1318,7 +1393,7 @@ select_target_ai_effect = { # Stage 6
     get_targets_amount_effect = yes
 
     if = {
-        limit = { 
+        limit = {
             spell_hack_activated_trigger = no
             # One candidate is enough. Multi-target spells can select up to three.
             OR = {
@@ -1336,9 +1411,6 @@ select_target_ai_effect = { # Stage 6
                     var:current_target_type = flag:character
                     var:current_target_type = flag:title
                     var:current_target_type = flag:title_list
-                    var:current_target_type = flag:friendly_army
-                    var:current_target_type = flag:army
-                    var:current_target_type = flag:enemy_army
                 }
             }
             ordered_in_list = {
@@ -1347,7 +1419,7 @@ select_target_ai_effect = { # Stage 6
                 #     ai_spell_target_character_modifier = { TARGET = scope:spell_target CASTER = scope:caster SPELL = var:current_spell_name }
                 # }
                 variable = recommended_targets_list
-                # For army and title spells this list contains owners. Check the actual target below.
+                # For title spells this list contains owners. Check the actual target below.
                 limit = {
                     trigger_if = {
                         limit = { scope:caster.var:current_target_type = flag:character }
@@ -1488,39 +1560,19 @@ select_target_ai_effect = { # Stage 6
                 }
             }
         }
-        else_if = {
-            limit = {
-                OR = {
-                    var:current_target_type = flag:friendly_army
-                    var:current_target_type = flag:army
-                    var:current_target_type = flag:enemy_army
-                }
-                exists = var:spell_recipient
-            }
-            set_variable = {
-                name = original_recipient
-                value = var:spell_recipient
-            }
-            remove_variable = spell_recipient
-            get_armies_list_effect = yes
-            random_in_list = {
-                weight = { base = 0 modifier = { add = wc_ai_concrete_target_weight } }
-                variable = target_armies
-                limit = {
-                    NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
-                    wc_ai_concrete_target_weight >= 1
-                }
-                save_scope_as = spell_target
-                scope:caster = {
-                    set_variable = {
-                        name = spell_recipient
-                        value = scope:spell_target
-                    }
-                }
-            }
-        }
-        
     }
+}
+
+select_target_ai_effect = { # Stage 6
+    if = {
+        limit = { wc_ai_army_target_type_trigger = { TYPE = var:current_target_type } }
+        if = {
+            limit = { spell_hack_activated_trigger = no exists = scope:wc_ai_army_side }
+            wc_ai_select_spell_army_effect = yes
+        }
+    }
+    else = { wc_ai_select_non_army_target_effect = yes }
+
     if = {
         limit = {
             OR = {
@@ -1556,7 +1608,6 @@ select_target_ai_effect = { # Stage 6
         }
         set_secondary_variables_ai_effect = yes
     }
-    # TODO_MAGIC_AI: Select non-character & list options
 }
 
 
