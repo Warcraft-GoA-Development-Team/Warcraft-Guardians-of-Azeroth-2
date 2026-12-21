@@ -2,11 +2,27 @@
 wc_register_spellcaster_effect = {
     if = {
         limit = {
-            is_alive = yes
+            wc_spellcaster_eligible_trigger = yes
             NOT = { is_target_in_global_variable_list = { name = wc_spellcasters target = this } }
         }
         add_to_global_variable_list = { name = wc_spellcasters target = this }
     }
+}
+
+# Death may run before is_alive changes or after the book was cleared.
+wc_unregister_spellcaster_effect = {
+    remove_list_global_variable = { name = wc_spellcasters target = this }
+}
+
+wc_refresh_spellcaster_effect = {
+    if = {
+        limit = { is_target_in_global_variable_list = { name = wc_spellcasters target = this } }
+        if = {
+            limit = { wc_spellcaster_eligible_trigger = no }
+            wc_unregister_spellcaster_effect = yes
+        }
+    }
+    else = { wc_register_spellcaster_effect = yes }
 }
 
 wc_learn_spell_effect = {
@@ -17,10 +33,6 @@ wc_learn_spell_effect = {
                     SPELL = flag:$SPELL$
                 }
             }
-        }
-        if = {
-            limit = { NOT = { any_in_list = { variable = known_spells always = yes } } }
-            wc_register_spellcaster_effect = yes
         }
         add_to_variable_list = {
             name = known_spells
@@ -43,36 +55,38 @@ wc_learn_spell_effect = {
         }
         wc_start_mana_regeneration_loop_effect = yes
     }
+    wc_refresh_spellcaster_effect = yes
 }
 
-wc_unlearn_spell_effect = {
+wc_remove_known_spell_effect = {
     if = {
         limit = {
             is_known_spell_trigger = {
-                SPELL = flag:$SPELL$
+                SPELL = $SPELL$
             }
         }
         remove_list_variable = {
             name = known_spells
-            target = flag:$SPELL$
-        }
-        if = {
-            limit = { NOT = { any_in_list = { variable = known_spells always = yes } } }
-            remove_list_global_variable = { name = wc_spellcasters target = this }
+            target = $SPELL$
         }
         remove_list_variable = {
             name = known_rank_2_spells
-            target = flag:$SPELL$
+            target = $SPELL$
         }
         remove_list_variable = {
             name = known_rank_3_spells
-            target = flag:$SPELL$
+            target = $SPELL$
         }
         change_variable = {
             name = known_spells_count
             add = -1
         }
     }
+}
+
+wc_unlearn_spell_effect = {
+    wc_remove_known_spell_effect = { SPELL = flag:$SPELL$ }
+    wc_refresh_spellcaster_effect = yes
     if = { limit = { $RANK$ = 2 } } # error suppression
     if = { limit = { flag:$TYPE$ = flag:poop } } # error suppression
 }
@@ -124,18 +138,25 @@ unlearn_magic_class_effect = {
 		add_character_flag = { flag = wc_$CLASS$_magic_lifestyle_perks_were_reset_flag }
 	}
 
-    # Remove spells
-	every_in_list = {
-		variable = known_spells
-		limit = {
-			save_temporary_scope_as = this_spell
-            root = {
-				is_in_spell_class_trigger_scoped = { SPELL = scope:this_spell CLASS = $CLASS$ }
-            }
-		}
-		save_scope_as = $CLASS$_spell
-		execute_scoped_spell_effect = { EFFECT = wc_unlearn_spell_effect SPELL = scope:$CLASS$_spell }
-	}
+    # Iterate the immutable school, not the book being edited. The owner
+    # need not be the root of the event (e.g. Arthas in a nested scope).
+    save_temporary_scope_as = wc_book_owner
+    if = {
+        limit = { flag:$CLASS$ = flag:order }
+        wc_remove_school_from_book_effect = { LIST = Order_spells }
+    }
+    else = { wc_remove_school_from_book_effect = { LIST = $CLASS$_spells } }
+    wc_refresh_spellcaster_effect = yes
+}
+
+wc_remove_school_from_book_effect = {
+    every_in_global_list = {
+        variable = $LIST$
+        save_temporary_scope_as = wc_forgotten_spell
+        scope:wc_book_owner = {
+            wc_remove_known_spell_effect = { SPELL = scope:wc_forgotten_spell }
+        }
+    }
 }
 
 # Just like learn spell effect, but doing it via execute_scoped_spell_effect
@@ -2236,6 +2257,7 @@ wc_stop_tracking_seduction_effect = {
 wc_spell_death_maintenence_effect = {
     if = { limit = { has_variable_list = wc_ai_trace_casts } wc_ai_trace_death_effect = yes }
     # on_death runs before the dying character loses access to variables.
+    wc_unregister_spellcaster_effect = yes
     if = {
         limit = { has_variable = wc_evolution_master }
         wc_ascension_unregister_effect = yes
@@ -4953,10 +4975,11 @@ get_caster_effect = {
 }
 
 learn_all_spells_effect = {
+    save_temporary_scope_as = wc_book_owner
     every_in_global_list = {
         variable = Order_spells
         save_scope_as = cur_spell
-        root = {
+        scope:wc_book_owner = {
             add_to_variable_list = {
                 name = known_spells
                 target = scope:cur_spell
@@ -4974,7 +4997,7 @@ learn_all_spells_effect = {
     every_in_global_list = {
         variable = disorder_spells
         save_scope_as = cur_spell
-        root = {
+        scope:wc_book_owner = {
             add_to_variable_list = {
                 name = known_spells
                 target = scope:cur_spell
@@ -4992,10 +5015,9 @@ learn_all_spells_effect = {
     every_in_global_list = {
         variable = light_spells
         save_scope_as = cur_spell
-        root = {
+        scope:wc_book_owner = {
             add_to_variable_list = {
                 name = known_spells
-                target = scope:cur_spell
                 target = scope:cur_spell
             }
             add_to_variable_list = {
@@ -5011,7 +5033,7 @@ learn_all_spells_effect = {
     every_in_global_list = {
         variable = shadow_spells
         save_scope_as = cur_spell
-        root = {
+        scope:wc_book_owner = {
             add_to_variable_list = {
                 name = known_spells
                 target = scope:cur_spell
@@ -5029,7 +5051,7 @@ learn_all_spells_effect = {
     every_in_global_list = {
         variable = life_spells
         save_scope_as = cur_spell
-        root = {
+        scope:wc_book_owner = {
             add_to_variable_list = {
                 name = known_spells
                 target = scope:cur_spell
@@ -5047,7 +5069,7 @@ learn_all_spells_effect = {
     every_in_global_list = {
         variable = death_spells
         save_scope_as = cur_spell
-        root = {
+        scope:wc_book_owner = {
             add_to_variable_list = {
                 name = known_spells
                 target = scope:cur_spell
@@ -5065,7 +5087,7 @@ learn_all_spells_effect = {
     every_in_global_list = {
         variable = elemental_fire_spells
         save_scope_as = cur_spell
-        root = {
+        scope:wc_book_owner = {
             add_to_variable_list = {
                 name = known_spells
                 target = scope:cur_spell
@@ -5083,7 +5105,7 @@ learn_all_spells_effect = {
     every_in_global_list = {
         variable = elemental_water_spells
         save_scope_as = cur_spell
-        root = {
+        scope:wc_book_owner = {
             add_to_variable_list = {
                 name = known_spells
                 target = scope:cur_spell
@@ -5101,7 +5123,7 @@ learn_all_spells_effect = {
     every_in_global_list = {
         variable = elemental_earth_spells
         save_scope_as = cur_spell
-        root = {
+        scope:wc_book_owner = {
             add_to_variable_list = {
                name = known_spells
                target = scope:cur_spell
@@ -5126,9 +5148,9 @@ learn_all_spells_effect = {
     #        }
     #     }
     # }
+    wc_refresh_spellcaster_effect = yes
     if = {
         limit = { any_in_list = { variable = known_spells always = yes } }
-        wc_register_spellcaster_effect = yes
         wc_start_mana_regeneration_loop_effect = yes
     }
 }
