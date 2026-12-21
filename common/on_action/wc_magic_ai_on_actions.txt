@@ -1,0 +1,95 @@
+﻿# A single global clock. Keep it independent of title holders and character deaths.
+# Start before the lobby so delayed casts do not inherit the lobby's pool_characters list.
+on_game_start = {
+    on_actions = { wc_start_spellcaster_clock }
+}
+
+wc_start_spellcaster_clock = {
+    trigger = { NOT = { has_global_variable = wc_spellcaster_clock_started } }
+    effect = {
+        set_global_variable = wc_spellcaster_clock_started
+        trigger_event = { on_action = wc_monthly_spellcasters days = 1 }
+    }
+}
+
+# Populate the registry once after character setup. Spell and death events maintain it.
+on_game_start_after_lobby = {
+    on_actions = { wc_initialize_spellcasters }
+}
+
+# Saves predating the clock need a single bootstrap. An empty registry is valid.
+yearly_global_pulse = {
+    on_actions = { wc_bootstrap_legacy_spellcasters }
+}
+
+wc_bootstrap_legacy_spellcasters = {
+    trigger = { NOT = { has_global_variable = wc_spellcaster_clock_started } }
+    on_actions = { wc_initialize_spellcasters wc_start_spellcaster_clock }
+}
+
+wc_initialize_spellcasters = {
+    effect = {
+        if = {
+            limit = { has_global_variable_list = wc_spellcasters }
+            clear_global_variable_list = wc_spellcasters
+        }
+        every_living_character = {
+            limit = {
+                has_variable_list = known_spells
+                any_in_list = { variable = known_spells always = yes }
+            }
+            add_to_global_variable_list = { name = wc_spellcasters target = this }
+        }
+    }
+}
+
+on_death = {
+    on_actions = { wc_unregister_dead_spellcaster }
+}
+
+wc_unregister_dead_spellcaster = {
+    trigger = { has_variable_list = known_spells }
+    effect = { remove_list_global_variable = { name = wc_spellcasters target = this } }
+}
+
+wc_monthly_spellcasters = {
+    effect = {
+        trigger_event = { on_action = wc_monthly_spellcasters months = 1 }
+        every_in_global_list = {
+            variable = wc_spellcasters
+            limit = { wc_ai_mage_ready_trigger = yes }
+            # Only roll willingness here. Distribute school, spell and target selection.
+            random = {
+                chance = 25
+                ai_will_cast_modifier = yes
+                trigger_event = { on_action = wc_ai_scheduled_cast days = { 1 28 } }
+            }
+        }
+    }
+}
+
+wc_ai_scheduled_cast = {
+    effect = {
+        if = {
+            limit = { wc_ai_mage_ready_trigger = yes }
+            # Check employment on the day of the attempt, not when it was queued.
+            if = {
+                limit = { wc_ai_has_spell_order_trigger = yes }
+                employer = { save_scope_as = wc_court_order }
+            }
+            select_spell_class_ai_effect = yes
+            if = {
+                limit = { debug_only = yes }
+                change_global_variable = { name = ai_spells_pre_cast_stage_1 add = 1 }
+            }
+            # Preserve the old ruler's bonus roll without visiting courtiers again.
+            if = {
+                limit = { is_ruler = yes NOT = { exists = scope:wc_court_order } }
+                random_list = {
+                    10 = { }
+                    1 = { trigger_event = { on_action = wc_ai_subsequent_cast_on_action days = { 5 30 } } }
+                }
+            }
+        }
+    }
+}
