@@ -303,12 +303,29 @@ wc_ai_choose_summoned_demon_effect = {
 wc_materialize_demon_effect = {
     add_character_modifier = wc_$KIND$_summon_modifier
     if = {
-        limit = { exists = var:$KIND$_summon }
+        limit = {
+            exists = var:wc_dismissed_$KIND$
+            var:wc_dismissed_$KIND$ = { is_alive = yes has_character_flag = dispelled }
+        }
+        var:wc_dismissed_$KIND$ = {
+            save_scope_as = demon
+            remove_character_flag = dispelled
+            if = {
+                limit = { has_trait = in_twisting_nether }
+                remove_trait = in_twisting_nether
+            }
+        }
+    }
+    else_if = {
+        # Old saves stored a dead copy under a different key.
+        limit = {
+            exists = var:$KIND$_summon
+            var:$KIND$_summon = { is_alive = no }
+        }
         var:$KIND$_summon = { save_scope_as = dismissed_demon }
         wc_resurrect_CHARACTER_with_STATUS_effect = { CHARACTER = scope:dismissed_demon STATUS = alive }
         scope:resurrected_character = { save_scope_as = demon }
         scope:dismissed_demon = { make_unprunable = no }
-        remove_variable = $KIND$_summon
     }
     else = {
         create_character = {
@@ -318,6 +335,8 @@ wc_materialize_demon_effect = {
             save_scope_as = demon
         }
     }
+    remove_variable = wc_dismissed_$KIND$
+    remove_variable = $KIND$_summon
 }
 
 # Called on the employer, including during preparation of a commissioned summon.
@@ -499,33 +518,45 @@ wc_dismiss_summon_effect = {
                 has_character_flag = dispelled
             }
         }
-        add_character_flag = dispelled
-        override_death_effect = { death_reason = death_vanished }
-        make_unprunable = yes
-        # A demon that died independently is already gone. Only remember
-        # a summon actually dismissed by this cast for later resummoning.
+        # Keep the original character. Only the active relation occupies a slot.
         prev = {
             switch = {
                 trigger = has_character_modifier
                 wc_imp_summon_modifier = {
-                    set_variable = { name = imp_summon value = prev }
+                    set_variable = { name = wc_dismissed_imp value = prev }
                 }
                 wc_voidwalker_summon_modifier = {
-                    set_variable = { name = voidwalker_summon value = prev }
+                    set_variable = { name = wc_dismissed_voidwalker value = prev }
                 }
                 wc_sayaad_summon_modifier = {
-                    set_variable = { name = sayaad_summon value = prev }
+                    set_variable = { name = wc_dismissed_sayaad value = prev }
                 }
                 wc_shivarra_summon_modifier = {
-                    set_variable = { name = shivarra_summon value = prev }
+                    set_variable = { name = wc_dismissed_shivarra value = prev }
                 }
                 wc_observer_summon_modifier = {
-                    set_variable = { name = observer_summon value = prev }
+                    set_variable = { name = wc_dismissed_observer value = prev }
                 }
                 wc_eredruin_summon_modifier = {
-                    set_variable = { name = eredruin_summon value = prev }
+                    set_variable = { name = wc_dismissed_eredruin value = prev }
                 }
             }
+        }
+        add_character_flag = dispelled
+        remove_relation_summoner = prev
+        if = {
+            limit = { NOT = { has_trait = in_twisting_nether } }
+            add_trait = in_twisting_nether
+        }
+        if = {
+            limit = {
+                is_courtier = yes
+                is_ruler = no
+                is_imprisoned = no
+                is_hostage = no
+                is_travelling = no
+            }
+            move_to_pool = yes
         }
     }
 
@@ -535,6 +566,24 @@ wc_dismiss_summon_effect = {
     remove_modifier_if_present = { TYPE = character MODIFIER = wc_shivarra_summon_modifier }
     remove_modifier_if_present = { TYPE = character MODIFIER = wc_observer_summon_modifier }
     remove_modifier_if_present = { TYPE = character MODIFIER = wc_eredruin_summon_modifier }
+}
+
+# The owner can have one dormant summon of each kind.
+wc_release_dismissed_demon_effect = {
+    var:wc_dismissed_$KIND$ ?= {
+        if = {
+            limit = { is_alive = yes has_character_flag = dispelled }
+            remove_character_flag = dispelled
+            trigger_event = { on_action = wc_summon_owner_died }
+        }
+    }
+    remove_variable = wc_dismissed_$KIND$
+
+    # Release the dead character retained by the old dismissal system.
+    var:$KIND$_summon ?= {
+        if = { limit = { is_alive = no } make_unprunable = no }
+    }
+    remove_variable = $KIND$_summon
 }
 
 remove_eredruin_effect = {
@@ -812,8 +861,8 @@ copy_spell_modifier_effect = {
 }
 
 cast_immolate_effect = {
+    clear_saved_scope = this_recipient
     get_recipient_effect = { SPELL = immolate }
-    save_scope_as = caster
     if = {
         limit = {
             OR = { # current_spell_rank is for tooltips
@@ -830,12 +879,15 @@ cast_immolate_effect = {
                 }
             }
         }
-        scope:this_recipient ?= { 
-            add_or_increase_magic_injury_effect = { INJURY = burned CASTER = scope:caster }
+        scope:this_recipient ?= {
+            if = {
+                limit = { is_alive = yes }
+                add_or_increase_magic_injury_effect = { INJURY = burned CASTER = scope:real_caster }
+            }
         }
     }
     else = {
-        scope:this_recipient = { deplete_army_by_percentage = 0.3 }
+        scope:this_recipient ?= { deplete_army_by_percentage = 0.3 }
     }
 }
 
