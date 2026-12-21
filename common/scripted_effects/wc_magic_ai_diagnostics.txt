@@ -1,0 +1,122 @@
+﻿# Opt-in trace for AI casting. Start in debug mode with
+# effect set_global_variable = wc_ai_trace_enabled
+# Parse wc_trace_record scopes and WCAI lines in debug.log. Never dispatch a spell or search targets to log it.
+# The counters named stage_1..8 retain their old meanings.
+wc_ai_trace_begin_effect = {
+    if = { limit = { NOT = { has_global_variable = wc_ai_trace_serial } }
+        set_global_variable = { name = wc_ai_trace_serial value = 0 }
+    }
+    change_global_variable = { name = wc_ai_trace_serial add = 1 }
+    save_scope_value_as = { name = wc_trace_id value = global_var:wc_ai_trace_serial }
+    # The next attempt may inherit scopes from an earlier failed selection.
+    clear_saved_scope = wc_trace_candidate
+    clear_saved_scope = wc_trace_known
+    clear_saved_scope = wc_trace_ready
+    clear_saved_scope = wc_trace_free
+    clear_saved_scope = wc_trace_type
+    clear_saved_scope = wc_trace_cost
+    clear_saved_scope = wc_trace_rank
+    clear_saved_scope = wc_trace_mana
+    save_scope_value_as = { name = wc_trace_mode value = flag:ordinary }
+    if = { limit = { exists = scope:wc_court_order } save_scope_value_as = { name = wc_trace_source value = flag:order } }
+    else_if = { limit = { this = scope:initiator } save_scope_value_as = { name = wc_trace_source value = flag:personal } }
+    else_if = { limit = { scope:initiator = { has_relation_summoned = scope:caster } } save_scope_value_as = { name = wc_trace_source value = flag:summon } }
+    else_if = { limit = { scope:initiator = { has_relation_thrall = scope:caster } } save_scope_value_as = { name = wc_trace_source value = flag:thrall } }
+    else = { save_scope_value_as = { name = wc_trace_source value = flag:unknown } }
+    if = { limit = { is_ruler = yes } save_scope_value_as = { name = wc_trace_role value = flag:ruler } }
+    else_if = { limit = { exists = employer } save_scope_value_as = { name = wc_trace_role value = flag:court } }
+    else = { save_scope_value_as = { name = wc_trace_role value = flag:other } }
+    if = { limit = { spell_hack_activated_trigger = yes } save_scope_value_as = { name = wc_trace_mode value = flag:hack } }
+    else_if = { limit = { wc_presence_of_mind_activated_trigger = yes } save_scope_value_as = { name = wc_trace_mode value = flag:presence } }
+    else_if = { limit = { wc_reverse_causality_activated_trigger = yes } save_scope_value_as = { name = wc_trace_mode value = flag:reverse } }
+    else_if = { limit = { wc_convoke_active_trigger = yes } save_scope_value_as = { name = wc_trace_mode value = flag:convoke } }
+    if = { limit = { exists = var:wc_current_mana_variable }
+        save_scope_value_as = { name = wc_trace_mana value = var:wc_current_mana_variable }
+    }
+}
+
+# Capture the values that the final check will use, before spell cleanup.
+wc_ai_trace_selection_effect = {
+    if = { limit = { exists = var:current_spell_mana_cost }
+        save_scope_value_as = { name = wc_trace_cost value = var:current_spell_mana_cost }
+    }
+    if = { limit = { exists = var:current_spell_rank }
+        save_scope_value_as = { name = wc_trace_rank value = var:current_spell_rank }
+    }
+    var:current_target_type ?= { save_scope_as = wc_trace_type }
+}
+
+# One scope dump per decision keeps a five-year trace below the engine's
+# message limit. Clear the tag before later effects dump their own scopes.
+wc_ai_trace_record_effect = {
+    save_scope_value_as = { name = wc_trace_record value = flag:$RESULT$ }
+    debug_log_scopes = yes
+    clear_saved_scope = wc_trace_record
+}
+
+wc_ai_trace_rejected_effect = {
+    if = { limit = { NOT = { exists = scope:initiator } } wc_ai_trace_record_effect = { RESULT = p_initiator } }
+    else_if = { limit = { scope:initiator = { OR = { is_alive = no is_ai = no } } } wc_ai_trace_record_effect = { RESULT = p_initiator } }
+    else_if = { limit = { is_alive = no } wc_ai_trace_record_effect = { RESULT = p_dead } }
+    else_if = { limit = { OR = { has_trait = in_twisting_nether has_character_flag = dispelled } } wc_ai_trace_record_effect = { RESULT = p_absent } }
+    else_if = { limit = { can_cast_another_spell_trigger = no } wc_ai_trace_record_effect = { RESULT = p_slots } }
+    else_if = { limit = { NOT = { has_variable_list = known_spells } } wc_ai_trace_record_effect = { RESULT = p_book } }
+    else = { wc_ai_trace_record_effect = { RESULT = p_state } }
+}
+
+# One flag per active spell on the actual caster. The same spell cannot be
+# started twice concurrently. Consume the pending token before any nested cast.
+wc_ai_trace_start_effect = {
+    if = {
+        limit = { var:wc_ai_trace_pending ?= flag:$SPELL$ }
+        remove_variable = wc_ai_trace_pending
+        if = {
+            limit = { is_target_in_variable_list = { name = wc_ai_trace_casts target = flag:$SPELL$ } }
+            debug_log = "WCAI overlap $SPELL$"
+        }
+        add_to_variable_list = { name = wc_ai_trace_casts target = flag:$SPELL$ }
+        debug_log = "WCAI S $SPELL$"
+    }
+}
+
+wc_ai_trace_special_effect = {
+    if = {
+        limit = { var:wc_ai_trace_pending ?= flag:$SPELL$ }
+        remove_variable = wc_ai_trace_pending
+        debug_log = "WCAI X $SPELL$"
+    }
+}
+
+wc_ai_trace_end_effect = {
+    if = {
+        limit = { is_target_in_variable_list = { name = wc_ai_trace_casts target = flag:$SPELL$ } }
+        remove_list_variable = { name = wc_ai_trace_casts target = flag:$SPELL$ }
+        if = {
+            limit = { wc_ai_tracing_trigger = yes }
+            if = { limit = { flag:$RESULT$ = flag:finish }
+                if = { limit = { var:should_cast ?= no } debug_log = "WCAI block $SPELL$" }
+                if = { limit = { var:should_reflect ?= yes } debug_log = "WCAI reflect $SPELL$" }
+            }
+            else_if = { limit = { has_variable = spell_invalidated } debug_log = "WCAI invalidated $SPELL$" }
+            save_scope_value_as = { name = wc_trace_spell value = flag:$SPELL$ }
+            wc_ai_trace_record_effect = { RESULT = $RESULT$ }
+        }
+    }
+}
+
+wc_ai_trace_death_effect = {
+    if = {
+        limit = { wc_ai_tracing_trigger = yes }
+        wc_ai_trace_record_effect = { RESULT = death }
+    }
+    clear_variable_list = wc_ai_trace_casts
+    remove_variable = wc_ai_trace_pending
+}
+
+# Only the primary queue is large. Record its cumulative size on each pulse.
+wc_ai_trace_queue_effect = {
+    if = { limit = { NOT = { has_global_variable = wc_ai_trace_queued } }
+        set_global_variable = { name = wc_ai_trace_queued value = 0 }
+    }
+    change_global_variable = { name = wc_ai_trace_queued add = 1 }
+}

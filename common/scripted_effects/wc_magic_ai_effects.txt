@@ -367,6 +367,19 @@ wc_run_ai_spell_attempt_effect = {
         }
         select_spell_ai_effect = yes
     }
+    else_if = {
+        limit = { wc_ai_tracing_trigger = yes }
+        # If a successful class check survived the weight roll, count a
+        # post-admission failure. The old picker gives no per-spell reason.
+        if = {
+            limit = { exists = scope:wc_trace_candidate }
+            wc_ai_trace_record_effect = { RESULT = f_school }
+        }
+        else_if = { limit = { exists = scope:wc_trace_ready } wc_ai_trace_record_effect = { RESULT = p_requirements } }
+        else_if = { limit = { exists = scope:wc_trace_free } wc_ai_trace_record_effect = { RESULT = p_restricted } }
+        else_if = { limit = { exists = scope:wc_trace_known } wc_ai_trace_record_effect = { RESULT = p_unavailable } }
+        else = { wc_ai_trace_record_effect = { RESULT = p_no_match } }
+    }
     # Also clear an abandoned selection (no school, rank or legal target).
     remove_variable = current_secondary_interaction
     remove_variable = current_secondary_interaction_target
@@ -662,6 +675,11 @@ select_spell_ai_effect = { # Stage 4
         }
         select_spell_rank_ai_effect = yes
     }
+    else_if = {
+        limit = { wc_ai_tracing_trigger = yes }
+        if = { limit = { exists = var:current_spell_name } wc_ai_trace_record_effect = { RESULT = f_location } }
+        else = { wc_ai_trace_record_effect = { RESULT = f_spell } }
+    }
 }
 
 set_basic_spell_rank_effect = {
@@ -850,6 +868,7 @@ select_spell_rank_ai_effect = { # Stage 5
                 has_variable = current_spell_rank
                 has_variable = current_target_type
             }
+            if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_selection_effect = yes }
             if = {
                 limit = {
                     debug_only = yes
@@ -860,6 +879,10 @@ select_spell_rank_ai_effect = { # Stage 5
                 }
             }
             select_target_ai_effect = yes
+        }
+        else_if = {
+            limit = { wc_ai_tracing_trigger = yes }
+            wc_ai_trace_record_effect = { RESULT = f_rank_type }
         }
     }
 }
@@ -1874,6 +1897,7 @@ select_target_ai_effect = { # Stage 6
         }
         set_secondary_variables_ai_effect = yes
     }
+    else_if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_target } }
 }
 
 
@@ -2155,7 +2179,18 @@ cast_spell_effect_ai = { # Stage 8
         limit = {
             can_cast_selected_spell_trigger = yes
         }
+        if = {
+            limit = { wc_ai_tracing_trigger = yes }
+            wc_ai_trace_record_effect = { RESULT = pass }
+            set_variable = { name = wc_ai_trace_pending value = var:current_spell_name }
+        }
         cast_spell_sgui_effect = yes
+        if = {
+            limit = { wc_ai_tracing_trigger = yes has_variable = wc_ai_trace_pending }
+            if = { limit = { has_variable = current_secondary_interaction } debug_log = "WCAI F secondary" }
+            else = { debug_log = "WCAI F dispatch" }
+            remove_variable = wc_ai_trace_pending
+        }
         if = {
             limit = {
                 debug_only = yes
@@ -2167,11 +2202,15 @@ cast_spell_effect_ai = { # Stage 8
         }
     }
     else = {
+        if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_final } }
         # A retry starts a new attempt for the original initiator.
         scope:initiator = {
             if = {
                 limit = { NOT = { has_character_flag = one_more_try } }
                 add_character_flag = { flag = one_more_try days = 30 }
+                if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCAI queue retry"
+                    save_scope_value_as = { name = wc_trace_entry value = flag:retry }
+                    save_scope_value_as = { name = wc_trace_parent value = scope:wc_trace_id } }
                 trigger_event = {
                     on_action = wc_ai_subsequent_cast_on_action
                     days = { 1 7 }
