@@ -1329,11 +1329,11 @@ PixelShader =
 				#else
 					#ifdef VARIATIONS_ENABLED
 					// see portrait_user_data.fxh - it explains data layout for userdata
-					// we append hover value after _BodyPartIndex, so
-					// it's a float under index 1 in float4 element of Data array
+						// we append hover value after SCoatOfArmsTileData, so
+						// it's a float under index 2 in float4 element of Data array
 					// if portrait accessory use data layout changes, this will also break
-						static const int USER_DATA_HOVER_SLOT = 25;
-					float AppliedHover = GetUserData( Input.InstanceIndex, USER_DATA_HOVER_SLOT ).g;
+						static const int USER_DATA_HOVER_SLOT = 26;
+						float AppliedHover = GetUserData( Input.InstanceIndex, USER_DATA_HOVER_SLOT ).b;
 					#else
 					// if the effect doesn't have variations and is intended for a court artifact on a pedestal,
 					// then hover data is the only thing set for the entity
