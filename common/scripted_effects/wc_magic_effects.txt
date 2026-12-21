@@ -770,8 +770,31 @@ set_spell_mana_cost_variable_effect_elemental = { # not actually used in casting
     set_spell_mana_cost_variable_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
 }
 
-# Delayed ticks are shared by all spells on a character. Rebuild the roles
-# from this particular cast, even if a different cast started the loop.
+# Initiator owns the request, caster supplies the spell and resources, controller chooses parameters.
+# Keep real_caster as a compatibility alias for existing spell effects and GUI calculations.
+wc_set_spell_roles_effect = {
+    $INITIATOR$ = { save_scope_as = initiator }
+    $CASTER$ = {
+        save_scope_as = caster
+        save_scope_as = real_caster
+    }
+    $CONTROLLER$ = { save_scope_as = controller }
+    save_scope_value_as = { name = wc_cast_mode value = flag:$MODE$ }
+}
+
+# Called on the selected mage. The book and its parameter dialogs keep the player as root/actor.
+wc_set_manual_spell_roles_effect = {
+    if = {
+        limit = { this = $PLAYER$ }
+        wc_set_spell_roles_effect = { INITIATOR = this CASTER = this CONTROLLER = this MODE = manual_personal }
+    }
+    else = {
+        wc_set_spell_roles_effect = { INITIATOR = $PLAYER$ CASTER = this CONTROLLER = $PLAYER$ MODE = manual_order }
+    }
+}
+
+# A shared tick can process casts for several clients. The mode determines the controller
+# without keeping a second copy of the same character reference on each spell.
 wc_restore_spell_roles_effect = {
     save_scope_value_as = { name = spell value = flag:$SPELL$ }
     save_scope_as = caster
@@ -781,19 +804,31 @@ wc_restore_spell_roles_effect = {
         var:$SPELL$_initiator = { save_scope_as = initiator }
     }
     else = { save_scope_as = initiator }
+    if = {
+        limit = { exists = var:$SPELL$_cast_mode }
+        save_scope_value_as = { name = wc_cast_mode value = var:$SPELL$_cast_mode }
+    }
+    # Casts started before modes were recorded.
+    else_if = {
+        limit = { scope:initiator = { is_ai = no } }
+        wc_set_manual_spell_roles_effect = { PLAYER = scope:initiator }
+    }
+    else = { save_scope_value_as = { name = wc_cast_mode value = flag:legacy_ai } }
+    if = {
+        limit = { scope:wc_cast_mode = flag:manual_order }
+        scope:initiator = { save_scope_as = controller }
+    }
+    else = { save_scope_as = controller }
 }
 
 spell_cast_effect = {
-    # Persist only delegated casts. Personal casts need no extra state.
+    # Never infer the client of a confirmed spell from whichever book happens to be open.
     remove_variable = $SPELL$_initiator
     if = {
-        limit = { root.var:casting_on_behalf ?= this root != this }
-        set_variable = { name = $SPELL$_initiator value = root }
-    }
-    else_if = {
-        limit = { scope:caster ?= this exists = scope:initiator scope:initiator != this }
+        limit = { scope:initiator != this }
         set_variable = { name = $SPELL$_initiator value = scope:initiator }
     }
+    set_variable = { name = $SPELL$_cast_mode value = scope:wc_cast_mode }
     if = {
         limit = { flag:$SPELL$ = flag:summon_demon exists = var:summon_demon_initiator }
         var:summon_demon_initiator = { set_variable = { name = wc_summon_caster value = prev } }
@@ -1435,22 +1470,13 @@ update_spell_cooldown_effect_elemental = {
 }
 
 add_spell_progression_effect = {
+    # A previous spell in this tick may have a different initiator and controller.
+    wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
     if = {
-        limit = {
-            OR = {
-                flag:$SPELL$ = flag:crimson_binding
-                flag:$SPELL$ = flag:rewilding
-            }
-        }
-        # The same mage can be maintaining several casts for different initiators.
-        wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
-    }
-    else_if = {
         limit = {
             exists = var:$SPELL$_target_type
             wc_ai_army_target_type_trigger = { TYPE = var:$SPELL$_target_type }
         }
-        wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
         wc_ai_resolve_army_side_effect = yes
     }
 
@@ -1841,6 +1867,7 @@ add_spell_progression_effect = {
             if = {
                 limit = { NOT = { flag:$SPELL$ = flag:summon_demon } }
                 remove_variable = $SPELL$_initiator
+                remove_variable = $SPELL$_cast_mode
             }
             clear_variable_list = casted_targets_list
             remove_variable = should_cast
@@ -2505,6 +2532,56 @@ remove_spell_cooldown_effect = {
 
 remove_spell_cooldown_effect_elemental = {
     remove_spell_cooldown_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
+}
+
+# Parameter windows are separate interactions. Keep only the pending selection between them.
+wc_clear_spell_picker_effect = {
+    var:wc_pending_spell_caster ?= {
+        if = {
+            limit = { has_variable = current_secondary_interaction var:current_spell_name ?= prev.var:wc_pending_spell }
+            remove_variable = current_secondary_interaction
+            remove_variable = current_secondary_interaction_target
+            remove_magic_variables = yes
+        }
+    }
+    remove_variable = wc_pending_spell_caster
+    remove_variable = wc_pending_spell
+}
+
+wc_confirm_spell_picker_effect = {
+    if = {
+        limit = { wc_spell_picker_matches_trigger = { INTERACTION = $INTERACTION$ } }
+        scope:actor.var:wc_pending_spell_caster = {
+            wc_set_manual_spell_roles_effect = { PLAYER = scope:actor }
+            scope:controller = {
+                remove_variable = wc_pending_spell_caster
+                remove_variable = wc_pending_spell
+            }
+            switch = {
+                trigger = var:current_secondary_interaction
+                flag:wc_magic_fire_shield_interaction = {
+                    set_variable = { name = fire_shield_secondary_target value = scope:secondary_recipient }
+                    execute_scoped_spell_effect = { EFFECT = spell_cast_effect SPELL = var:current_spell_name }
+                }
+                flag:wc_magic_give_disease_interaction = {
+                    remove_variable = give_disease_interaction
+                    if = {
+                        limit = { var:current_spell_name = flag:curse }
+                        set_variable = { name = curse_type value = scope:disease }
+                    }
+                    else = { set_variable = { name = give_disease_type value = scope:disease } }
+                    execute_scoped_spell_effect = { EFFECT = spell_cast_effect SPELL = var:current_spell_name }
+                }
+                flag:wc_magic_epidemic_interaction = {
+                    remove_variable = epidemic_interaction
+                    set_variable = { name = epidemic_type value = scope:disease }
+                    execute_scoped_spell_effect = { EFFECT = spell_cast_effect SPELL = var:current_spell_name }
+                }
+                flag:wc_magic_druid_forms_interaction = { wc_cast_druid_forms_effect = yes }
+                flag:wc_magic_summon_demon_interaction = { wc_confirm_summon_effect = yes }
+            }
+        }
+    }
 }
 
 set_spell_secondary_interaction_effect = {
@@ -3253,8 +3330,8 @@ cancel_cast_effect = {
 }
 
 wc_cancel_tracked_spell_effect = {
-    if = { limit = { has_variable_list = wc_ai_trace_casts } wc_ai_trace_end_effect = { SPELL = $SPELL$ RESULT = cancel } }
     wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
+    if = { limit = { has_variable_list = wc_ai_trace_casts } wc_ai_trace_end_effect = { SPELL = $SPELL$ RESULT = cancel } }
     if = {
         limit = { flag:$SPELL$ = flag:seduction }
         wc_stop_tracking_seduction_effect = yes
@@ -3412,6 +3489,7 @@ wc_cancel_tracked_spell_effect = {
         on_action = wc_on_spell_cast_cancelled
     }
     remove_variable = $SPELL$_initiator
+    remove_variable = $SPELL$_cast_mode
 
     # remove vars
     clear_variable_list = $SPELL$_targets_list
@@ -3893,14 +3971,14 @@ get_recommended_targets_list = {
 
         if = { # The spellbook is opened by the ruler, including delegated casts.
             limit = { var:current_spell_name ?= flag:blessed_bastion }
-            add_to_variable_list = { name = recommended_targets_list target = root }
+            add_to_variable_list = { name = recommended_targets_list target = scope:initiator }
         }
         else_if = {
             limit = { var:current_spell_name ?= flag:crimson_binding }
-            root = {
+            scope:initiator = {
                 every_prisoner = {
                     limit = {
-                        wc_crimson_binding_prisoner_trigger = { OWNER = root CASTER = scope:real_caster }
+                        wc_crimson_binding_prisoner_trigger = { OWNER = scope:initiator CASTER = scope:real_caster }
                         save_temporary_scope_as = wc_binding_candidate
                         scope:real_caster = { in_diplomatic_range_trigger = { target = scope:wc_binding_candidate } }
                     }
@@ -3945,7 +4023,7 @@ get_recommended_targets_list = {
 
             # Offer the initiator as a possible target of a delegated cast.
             if = {
-                limit = { is_ai = yes exists = scope:initiator this != scope:initiator }
+                limit = { exists = scope:initiator this != scope:initiator }
                 # Check inside this branch so an invalid initiator cannot fall through to root.
                 if = {
                     limit = {
@@ -3956,10 +4034,6 @@ get_recommended_targets_list = {
                     }
                     add_to_variable_list = { name = recommended_targets_list target = scope:initiator }
                 }
-            }
-            else_if = {
-                limit = { root != this }
-                add_to_variable_list = { name = recommended_targets_list target = root }
             }
             
             if = { # Recipient
@@ -3986,7 +4060,7 @@ get_recommended_targets_list = {
 
             if = { # Add raise dead targets for ai
                 limit = {
-                    is_ai = yes
+                    wc_automated_spell_trigger = yes
                     scope:spell = flag:raise_dead
                 }
                 every_close_or_extended_family_member = {
@@ -4153,7 +4227,7 @@ get_recommended_targets_list = {
                         OR = {
                             has_variable = recently_casted_by_helpful_only
                             AND = {
-                                is_ai = yes
+                                wc_automated_spell_trigger = yes
                                 has_variable = spell_is_helpful
                             }
                         }
@@ -4193,7 +4267,7 @@ get_recommended_targets_list = {
                     OR = {
                         has_variable = recently_casted_by_harmful_only
                         AND = {
-                            is_ai = yes
+                            wc_automated_spell_trigger = yes
                             has_variable = spell_is_harmful
                         }
                     }
@@ -4232,7 +4306,7 @@ get_recommended_targets_list = {
                 limit = {
                     OR = {
                         has_variable = courtiers_only
-                        is_ai = yes
+                        wc_automated_spell_trigger = yes
                     }
                 }
                 every_courtier = {
@@ -4244,7 +4318,7 @@ get_recommended_targets_list = {
                                     has_variable = eligible_only
                                     has_variable = current_spell_name
                                     trigger_if = {
-                                        limit = { is_ai = yes }
+                                        limit = { wc_automated_spell_trigger = yes }
                                         prev = { # Candidate courtier
                                             OR = {
                                                 has_any_court_position = yes
@@ -4469,7 +4543,7 @@ get_recommended_targets_list = {
             if = { # Add close family
                 limit = {
                     OR = {
-                        is_ai = yes
+                        wc_automated_spell_trigger = yes
                         has_variable = family_only
                     }
                 }
@@ -4532,7 +4606,7 @@ get_recommended_targets_list = {
             if = { # Add lieges/vassals
                 limit = {
                     OR = {
-                        is_ai = yes
+                        wc_automated_spell_trigger = yes
                         has_variable = lieges_vassals_only
                     }
                 }
@@ -4585,7 +4659,7 @@ get_recommended_targets_list = {
             if = { # Add neighboring rulers
                 limit = {
                     OR = {
-                        is_ai = yes
+                        wc_automated_spell_trigger = yes
                         has_variable = neighbors_only
                     }
                 }
@@ -4747,6 +4821,7 @@ cancel_channeling_spell_effect = {
         remove_variable = $SPELL$_target_type
         remove_variable = $SPELL$_rank
         remove_variable = $SPELL$_initiator
+        remove_variable = $SPELL$_cast_mode
         if = { limit = { $RANK$ = 2 } } # error suppression
         if = { limit = { flag:$TYPE$ = flag:spoon } } # error suppression
     }

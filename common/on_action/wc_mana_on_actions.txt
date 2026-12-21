@@ -2391,17 +2391,14 @@ wc_on_game_start_magic = {
     }
 }
 
-# Preserve the initiating AI across the scope change. The caster owns the
-# spell, resources, target selection and cooldowns, including for courtiers.
+# Only automatic attempts enter here. The executor must be AI-controlled even on a court order.
 wc_ai_cast_as_caster = {
     effect = {
         if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_begin_effect = yes }
         if = {
             limit = {
-                this = scope:caster
-                scope:initiator = { is_alive = yes is_ai = yes }
+                wc_valid_ai_spell_roles_trigger = yes
                 wc_spellcaster_eligible_trigger = yes
-                is_ai = yes
                 is_any_spell_castable_trigger = yes
             }
             wc_run_ai_spell_attempt_effect = yes
@@ -2410,17 +2407,35 @@ wc_ai_cast_as_caster = {
     }
 }
 
+# A failed attempt keeps all three saved roles. A lost order cannot become a personal attempt.
+wc_ai_retry_cast = {
+    effect = {
+        if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCAI due retry" }
+        if = {
+            limit = {
+                this = scope:initiator
+                is_alive = yes
+                exists = scope:caster
+                scope:caster = {
+                    wc_ai_mage_ready_trigger = yes
+                    wc_valid_ai_spell_roles_trigger = yes
+                }
+            }
+            scope:caster = { trigger_event = { on_action = wc_ai_cast_as_caster } }
+        }
+    }
+}
+
+# The ruler's bonus is a new initiative, not a retry of the previous executor.
 wc_ai_subsequent_cast_on_action = {
     effect = {
-        if = { limit = { wc_ai_tracing_trigger = yes } if = { limit = { scope:wc_trace_entry ?= flag:bonus } debug_log = "WCAI due bonus" } else = { debug_log = "WCAI due retry" } }
-        # Retries run on the original initiator, who may not be a mage.
         if = {
+            # Orders queued before the split still carry the original employer.
             limit = { exists = scope:wc_court_order }
             if = {
                 limit = {
                     this = scope:wc_court_order
                     is_alive = yes
-                    is_ai = yes
                     exists = scope:caster
                     scope:caster = {
                         wc_ai_mage_ready_trigger = yes
@@ -2428,18 +2443,19 @@ wc_ai_subsequent_cast_on_action = {
                         employer = scope:wc_court_order
                     }
                 }
-                scope:caster = { select_spell_class_ai_effect = yes }
+                wc_start_ai_spell_attempt_effect = { INITIATOR = this CASTER = scope:caster MODE = ai_order }
             }
         }
-        else_if = {
-            limit = {
-                wc_ai_mage_ready_trigger = yes
-                wc_ai_has_spell_order_trigger = no
+        else = {
+            if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCAI due bonus" }
+            if = {
+                limit = { wc_ai_mage_ready_trigger = yes wc_ai_has_spell_order_trigger = no }
+                select_spell_class_ai_effect = yes
             }
-            select_spell_class_ai_effect = yes
         }
     }
 }
+
 on_birth_child = {
     on_actions = {
         wc_on_birth_child_on_action

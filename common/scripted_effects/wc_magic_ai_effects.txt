@@ -9,7 +9,7 @@
                 var:current_spell_class = flag:elemental_earth
             }
             exists = var:last_elemental_type
-            is_ai = no
+            wc_automated_spell_trigger = no
         }
         set_variable = {
             name = elemental_type
@@ -18,7 +18,7 @@
     }
     if = {
         limit = {
-            is_ai = yes
+            wc_automated_spell_trigger = yes
         }
         random_list = {
             10 = {
@@ -47,19 +47,11 @@
     }
 }
 
-# Only an explicit court order belongs to the employer. Personal attempts
-# can use a summon or thrall without transferring the initiator's role.
+# Only a new personal initiative rolls an executor. Orders and retries already have one.
 select_spell_class_ai_effect = { # Stage 3
-    if = {
-        limit = { scope:wc_court_order.court_position:court_caster_court_position ?= this }
-        scope:wc_court_order = { save_scope_as = initiator }
-    }
-    else = { save_scope_as = initiator }
-    save_scope_as = caster
+    save_scope_as = initiator
     if = {
         limit = {
-            # A court order names the mage. Only personal attempts may delegate again.
-            this = scope:initiator
             OR = {
                 has_summoned_demon_trigger = yes
                 has_subjugated_trigger = yes
@@ -72,8 +64,8 @@ select_spell_class_ai_effect = { # Stage 3
             }
         }
         random_list = {
-            10 = { # Cast personally
-                save_scope_as = caster
+            10 = {
+                wc_start_ai_spell_attempt_effect = { INITIATOR = this CASTER = this MODE = ai_personal }
             }
             10 = {
                 trigger = {
@@ -82,7 +74,7 @@ select_spell_class_ai_effect = { # Stage 3
                 random_relation = {
                     type = summoned
                     limit = { wc_ai_delegate_available_trigger = yes }
-                    save_scope_as = caster
+                    wc_start_ai_spell_attempt_effect = { INITIATOR = scope:initiator CASTER = this MODE = ai_summon }
                 }
             }
             10 = {
@@ -92,13 +84,19 @@ select_spell_class_ai_effect = { # Stage 3
                 random_relation = {
                     type = thrall
                     limit = { wc_ai_delegate_available_trigger = yes }
-                    save_scope_as = caster
+                    wc_start_ai_spell_attempt_effect = { INITIATOR = scope:initiator CASTER = this MODE = ai_thrall }
                 }
             }
         }
     }
+    else = {
+        wc_start_ai_spell_attempt_effect = { INITIATOR = this CASTER = this MODE = ai_personal }
+    }
+}
 
-    # Run the existing spell triggers with the caster as root as well as this.
+wc_start_ai_spell_attempt_effect = {
+    wc_set_spell_roles_effect = { INITIATOR = $INITIATOR$ CASTER = $CASTER$ CONTROLLER = $CASTER$ MODE = $MODE$ }
+    # Re-root on the executor for spellbook and target triggers.
     scope:caster = { trigger_event = { on_action = wc_ai_cast_as_caster } }
 }
 
@@ -1271,7 +1269,7 @@ get_armies_list_effect = {
 wc_ai_resolve_army_side_effect = {
     clear_saved_scope = wc_ai_army_side
     if = {
-        limit = { is_ai = yes exists = scope:initiator scope:initiator = { is_alive = yes is_ai = yes } }
+        limit = { wc_automated_spell_trigger = yes scope:initiator ?= { is_alive = yes } }
         if = {
             limit = { this = scope:initiator exists = commanding_army.army_owner }
             commanding_army.army_owner = { save_scope_as = wc_ai_army_side }
@@ -1960,26 +1958,14 @@ set_secondary_variables_ai_effect = { # Stage 7
 cast_spell_sgui_effect = {
     if = {
         limit = { var:current_secondary_interaction ?= flag:wc_magic_summon_demon_interaction }
-        if = {
-            limit = { root.var:casting_on_behalf ?= this root != this }
-            set_variable = { name = current_secondary_interaction_target value = root }
-        }
-        else_if = {
-            limit = { scope:wc_court_order.court_position:court_caster_court_position ?= this }
-            set_variable = { name = current_secondary_interaction_target value = scope:wc_court_order }
-        }
-        else = { set_variable = { name = current_secondary_interaction_target value = this } }
+        set_variable = { name = current_secondary_interaction_target value = scope:initiator }
     }
     if = {
         limit = {
-            is_ai = yes
+            wc_automated_spell_trigger = yes
             has_variable = current_secondary_interaction
             exists = var:current_secondary_interaction_target
-            NOR = {
-                spell_hack_activated_trigger = yes
-                wc_presence_of_mind_activated_trigger = yes
-                wc_reverse_causality_activated_trigger = yes
-            }
+            wc_ai_selecting_cast_trigger = yes
         }
         switch = {
             trigger = var:current_secondary_interaction
@@ -2044,32 +2030,23 @@ cast_spell_sgui_effect = {
             flag:wc_magic_summon_demon_interaction = {
                 if = {
                     limit = { exists = var:current_secondary_interaction_target wc_can_start_summon_trigger = yes }
-                    run_interaction = {
-                        interaction = wc_magic_summon_demon_interaction
-                        actor = this
-                        recipient = var:current_secondary_interaction_target
-                        execute_threshold = accept
-                    }
+                    wc_ai_choose_summoned_demon_effect = yes
+                    wc_confirm_summon_effect = yes
                 }
             }
         }
-
-        # Done in interaction
-        # execute_scoped_spell_effect = {
-        #     EFFECT = spell_cast_effect
-        #     SPELL = var:current_spell_name
-        # }
     }
     else_if = {
         limit = {
-            is_ai = no
-            NOR = {
-                spell_hack_activated_trigger = yes
-                wc_presence_of_mind_activated_trigger = yes
-                wc_reverse_causality_activated_trigger = yes
-            }
+            wc_manual_spell_trigger = yes
+            wc_ai_selecting_cast_trigger = yes
             has_variable = current_secondary_interaction
-            has_variable = current_secondary_interaction_target
+            exists = var:current_secondary_interaction_target
+        }
+        # The player opens the interaction. Pin the selected mage across the GUI close.
+        scope:controller = {
+            set_variable = { name = wc_pending_spell_caster value = scope:caster }
+            set_variable = { name = wc_pending_spell value = scope:caster.var:current_spell_name }
         }
         switch = {
             trigger = var:current_secondary_interaction
@@ -2077,7 +2054,7 @@ cast_spell_sgui_effect = {
             flag:wc_magic_fire_shield_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_fire_shield_interaction
-                    actor = var:real_caster
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
@@ -2085,7 +2062,7 @@ cast_spell_sgui_effect = {
             flag:wc_magic_give_disease_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_give_disease_interaction
-                    actor = var:real_caster
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
@@ -2093,7 +2070,7 @@ cast_spell_sgui_effect = {
             flag:wc_magic_epidemic_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_epidemic_interaction
-                    actor = var:real_caster
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
@@ -2101,7 +2078,7 @@ cast_spell_sgui_effect = {
             flag:wc_magic_druid_forms_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_druid_forms_interaction
-                    actor = var:real_caster
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
@@ -2109,17 +2086,12 @@ cast_spell_sgui_effect = {
             flag:wc_magic_summon_demon_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_summon_demon_interaction
-                    actor = this
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
         }
 
-        # Done in interaction
-        # execute_scoped_spell_effect = {
-        #     EFFECT = spell_cast_effect
-        #     SPELL = var:current_spell_name
-        # }
     }
     else = {
         if = {
@@ -2203,7 +2175,7 @@ cast_spell_effect_ai = { # Stage 8
     }
     else = {
         if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_final } }
-        # A retry starts a new attempt for the original initiator.
+        # Preserve executor, controller and mode across the delay. Never delegate a retry.
         scope:initiator = {
             if = {
                 limit = { NOT = { has_character_flag = one_more_try } }
@@ -2212,7 +2184,7 @@ cast_spell_effect_ai = { # Stage 8
                     save_scope_value_as = { name = wc_trace_entry value = flag:retry }
                     save_scope_value_as = { name = wc_trace_parent value = scope:wc_trace_id } }
                 trigger_event = {
-                    on_action = wc_ai_subsequent_cast_on_action
+                    on_action = wc_ai_retry_cast
                     days = { 1 7 }
                 }
             }
