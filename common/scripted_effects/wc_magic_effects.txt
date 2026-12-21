@@ -799,9 +799,16 @@ wc_restore_spell_roles_effect = {
     save_scope_value_as = { name = spell value = flag:$SPELL$ }
     save_scope_as = caster
     save_scope_as = real_caster
+    clear_saved_scope = initiator
+    clear_saved_scope = controller
     if = {
-        limit = { exists = var:$SPELL$_initiator }
-        var:$SPELL$_initiator = { save_scope_as = initiator }
+        limit = { wc_spell_is_order_trigger = { SPELL = $SPELL$ } }
+        if = {
+            limit = { var:$SPELL$_initiator ?= { wc_spell_participant_present_trigger = yes } }
+            var:$SPELL$_initiator = { save_scope_as = initiator }
+        }
+        clear_saved_scope = wc_ai_army_side
+        var:$SPELL$_army_side ?= { save_scope_as = wc_ai_army_side }
     }
     else = { save_scope_as = initiator }
     if = {
@@ -810,13 +817,13 @@ wc_restore_spell_roles_effect = {
     }
     # Casts started before modes were recorded.
     else_if = {
-        limit = { scope:initiator = { is_ai = no } }
+        limit = { scope:initiator ?= { is_ai = no } }
         wc_set_manual_spell_roles_effect = { PLAYER = scope:initiator }
     }
     else = { save_scope_value_as = { name = wc_cast_mode value = flag:legacy_ai } }
     if = {
         limit = { scope:wc_cast_mode = flag:manual_order }
-        scope:initiator = { save_scope_as = controller }
+        scope:initiator ?= { save_scope_as = controller }
     }
     else = { save_scope_as = controller }
 }
@@ -949,8 +956,25 @@ spell_cast_effect = {
 
     if = {
         limit = {
-            exists = var:original_recipient
+            exists = var:$SPELL$_initiator
+            wc_ai_army_target_type_trigger = { TYPE = var:$SPELL$_target_type }
+            exists = var:$SPELL$_recipient.army_owner
         }
+        # Freeze the participant, not the current war status or the mage's employer.
+        wc_ai_resolve_army_side_effect = yes
+        if = {
+            limit = { exists = scope:wc_ai_army_side }
+            set_variable = { name = $SPELL$_army_side value = scope:wc_ai_army_side }
+            set_variable = { name = $SPELL$_original_recipient value = var:$SPELL$_recipient.army_owner }
+            if = {
+                limit = { var:$SPELL$_recipient.army_owner = { is_at_war_with = scope:wc_ai_army_side } }
+                set_variable = { name = $SPELL$_army_alignment value = flag:enemy_army }
+            }
+            else = { set_variable = { name = $SPELL$_army_alignment value = flag:friendly_army } }
+        }
+    }
+    else_if = {
+        limit = { exists = var:original_recipient }
         set_variable = {
             name = $SPELL$_original_recipient
             value = var:original_recipient
@@ -1471,9 +1495,11 @@ update_spell_cooldown_effect_elemental = {
 
 add_spell_progression_effect = {
     # A previous spell in this tick may have a different initiator and controller.
+    clear_saved_scope = wc_ai_army_side
     wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
     if = {
         limit = {
+            scope:initiator ?= this
             exists = var:$SPELL$_target_type
             wc_ai_army_target_type_trigger = { TYPE = var:$SPELL$_target_type }
         }
@@ -1868,6 +1894,8 @@ add_spell_progression_effect = {
                 limit = { NOT = { flag:$SPELL$ = flag:summon_demon } }
                 remove_variable = $SPELL$_initiator
                 remove_variable = $SPELL$_cast_mode
+                remove_variable = $SPELL$_army_side
+                remove_variable = $SPELL$_army_alignment
             }
             clear_variable_list = casted_targets_list
             remove_variable = should_cast
@@ -3495,6 +3523,8 @@ wc_cancel_tracked_spell_effect = {
     }
     remove_variable = $SPELL$_initiator
     remove_variable = $SPELL$_cast_mode
+    remove_variable = $SPELL$_army_side
+    remove_variable = $SPELL$_army_alignment
 
     # remove vars
     clear_variable_list = $SPELL$_targets_list
@@ -4827,6 +4857,8 @@ cancel_channeling_spell_effect = {
         remove_variable = $SPELL$_rank
         remove_variable = $SPELL$_initiator
         remove_variable = $SPELL$_cast_mode
+        remove_variable = $SPELL$_army_side
+        remove_variable = $SPELL$_army_alignment
         if = { limit = { $RANK$ = 2 } } # error suppression
         if = { limit = { flag:$TYPE$ = flag:spoon } } # error suppression
     }

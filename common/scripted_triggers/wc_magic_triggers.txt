@@ -433,10 +433,70 @@ wc_can_continue_casting_trigger = {
    }
 }
 
+# The saved mode outlives a missing client reference.
+wc_spell_is_order_trigger = {
+    OR = {
+        has_variable = $SPELL$_initiator
+        var:$SPELL$_cast_mode ?= flag:manual_order
+        var:$SPELL$_cast_mode ?= flag:ai_order
+        var:$SPELL$_cast_mode ?= flag:ai_summon
+        var:$SPELL$_cast_mode ?= flag:ai_thrall
+    }
+}
+
+# Only direct attacks can finish without a client. Normal target checks still follow.
+wc_spell_order_can_continue_trigger = {
+    wc_spell_participant_present_trigger = yes
+    trigger_if = {
+        limit = { NOT = { exists = scope:initiator } }
+        trigger_if = {
+            limit = { var:$SPELL$_target_type ?= flag:character }
+            OR = {
+                flag:$SPELL$ = flag:scorch
+                flag:$SPELL$ = flag:frostbolt
+                flag:$SPELL$ = flag:firebolt
+                flag:$SPELL$ = flag:doom_strike
+                flag:$SPELL$ = flag:mesmerize
+            }
+            exists = var:$SPELL$_recipient
+            var:$SPELL$_recipient = { wc_spell_participant_present_trigger = yes }
+            var:$SPELL$_recipient != this
+            in_diplomatic_range_trigger = { target = var:$SPELL$_recipient }
+        }
+        trigger_else = {
+            var:$SPELL$_target_type ?= flag:enemy_army
+            spell_target_is_enemy_army_trigger_no_level = { SPELL = flag:$SPELL$ }
+            NOT = { spell_target_is_friendly_army_trigger_no_level = { SPELL = flag:$SPELL$ } }
+        }
+    }
+    trigger_if = {
+        limit = { flag:$SPELL$ = flag:summon_demon }
+        scope:initiator.var:wc_summon_caster ?= this
+        wc_serves_summon_owner_trigger = { OWNER = scope:initiator }
+    }
+    trigger_if = {
+        limit = { exists = var:$SPELL$_target_type wc_ai_army_target_type_trigger = { TYPE = var:$SPELL$_target_type } }
+        exists = scope:wc_ai_army_side
+        scope:wc_ai_army_side = { wc_spell_participant_present_trigger = yes }
+        exists = var:$SPELL$_recipient.army_owner
+        exists = var:$SPELL$_original_recipient
+        var:$SPELL$_recipient.army_owner = var:$SPELL$_original_recipient
+        exists = var:$SPELL$_army_alignment
+        var:$SPELL$_recipient.army_owner = { wc_ai_army_owner_trigger = { TYPE = scope:caster.var:$SPELL$_army_alignment } }
+    }
+}
+
 should_spell_cast_invalidate_trigger = {
+    trigger_if = {
+        limit = {
+            wc_spell_is_order_trigger = { SPELL = $SPELL$ }
+            NOT = { wc_spell_order_can_continue_trigger = { SPELL = $SPELL$ } }
+        }
+        always = yes
+    }
     # A dead recipient can still exist but no longer supports variables.
     # Cancel before checking stacks or resolving the spell against that character.
-    trigger_if = {
+    trigger_else_if = {
         limit = {
             OR = {
                 flag:$SPELL$ = flag:bless
@@ -508,12 +568,16 @@ should_spell_cast_invalidate_trigger = {
                 AND = {
                     is_ai = yes
                     exists = scope:wc_ai_army_side
+                    NOT = { AND = { flag:$SPELL$ = flag:create_portal scope:wc_cast_mode ?= flag:manual_order } }
                     NOT = {
                         var:$SPELL$_recipient = {
                             exists = scope:caster.var:$SPELL$_original_recipient
                             army_owner = scope:caster.var:$SPELL$_original_recipient
                             wc_ai_valid_spell_army_trigger = { SPELL = flag:$SPELL$ }
-                            army_owner = { wc_ai_army_owner_trigger = { TYPE = scope:caster.var:$SPELL$_target_type } }
+                            trigger_if = {
+                                limit = { NOT = { exists = scope:caster.var:$SPELL$_army_alignment } }
+                                army_owner = { wc_ai_army_owner_trigger = { TYPE = scope:caster.var:$SPELL$_target_type } }
+                            }
                         }
                     }
                 }
