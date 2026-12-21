@@ -4705,14 +4705,12 @@ wc_summon_slot_free_trigger = {
     }
 }
 
-# Character scope is the paying mage. Only the employer's actual spell task qualifies.
+# This is also used to maintain existing commissions. New spell restrictions do not apply here.
 wc_serves_summon_owner_trigger = {
     is_alive = yes
-    $OWNER$.court_position:court_caster_court_position ?= this
-    $OWNER$ = {
-        is_alive = yes
-        has_variable = court_caster_task_cast_spells
-    }
+    $OWNER$ = { is_alive = yes }
+    wc_has_court_spell_task_trigger = yes
+    employer ?= $OWNER$
 }
 
 wc_manual_spell_trigger = {
@@ -4737,26 +4735,57 @@ wc_spell_picker_matches_trigger = {
             var:current_secondary_interaction_target ?= scope:recipient
             exists = var:current_spell_name
             var:current_spell_name = scope:actor.var:wc_pending_spell
+            wc_manual_spell_access_trigger = { PLAYER = scope:actor }
+            wc_ai_selecting_cast_trigger = yes
+            wc_spell_start_allowed_trigger = { SPELL = var:current_spell_name }
             has_sufficient_mana_trigger = yes
             can_cast_another_spell_trigger = yes
         }
     }
 }
 
+wc_bound_spellcaster_trigger = {
+    OR = {
+        any_relation = { type = master }
+        any_relation = { type = summoner }
+    }
+}
+
+# New casts only. Spell Hack, Presence of Mind and Reverse Causality do not cast the selected spell.
+# Convoke does, so the same restrictions apply to its choices.
+wc_spell_start_allowed_trigger = {
+    trigger_if = {
+        limit = { $SPELL$ = flag:summon_demon }
+        # Summon Demon is a monitored channel, but a court task alone does not forbid it.
+        wc_can_start_summon_trigger = yes
+    }
+    trigger_else_if = {
+        limit = { OR = { wc_bound_spellcaster_trigger = yes wc_has_court_spell_task_trigger = yes } }
+        custom_tooltip = {
+            text = wc_spell_restricted_caster
+            NOT = { spell_cant_be_cast_on_behalf_trigger = { SPELL = $SPELL$ } }
+        }
+    }
+}
+
 wc_can_start_summon_trigger = {
+    custom_tooltip = {
+        text = wc_spell_bound_summon_forbidden
+        wc_bound_spellcaster_trigger = no
+    }
     wc_summon_slot_free_trigger = yes
     trigger_if = {
         limit = { scope:caster ?= this exists = scope:wc_cast_mode }
         trigger_if = {
             limit = { scope:initiator != this }
-            wc_serves_summon_owner_trigger = { OWNER = scope:initiator }
+            wc_spell_order_access_trigger = { OWNER = scope:initiator BASIS = flag:court }
             scope:initiator = { wc_summon_slot_free_trigger = yes }
         }
     }
     # While browsing the GUI no cast has been dispatched yet.
     trigger_else_if = {
         limit = { root.var:casting_on_behalf ?= this root != this }
-        wc_serves_summon_owner_trigger = { OWNER = root }
+        wc_spell_order_access_trigger = { OWNER = root BASIS = flag:court }
         root = { wc_summon_slot_free_trigger = yes }
     }
 }
@@ -4765,20 +4794,19 @@ wc_can_start_summon_trigger = {
 wc_valid_summon_interaction_trigger = {
     var:current_secondary_interaction_target ?= scope:recipient
     var:current_spell_name ?= flag:summon_demon
+    scope:actor = scope:recipient
+    wc_manual_spell_access_trigger = { PLAYER = scope:actor }
+    wc_bound_spellcaster_trigger = no
     wc_summon_slot_free_trigger = yes
     trigger_if = {
         limit = { this != scope:recipient }
-        wc_serves_summon_owner_trigger = { OWNER = scope:recipient }
+        wc_spell_order_access_trigger = { OWNER = scope:recipient BASIS = flag:court }
         scope:recipient = { wc_summon_slot_free_trigger = yes }
     }
 }
 
 
 can_select_spell_trigger = {
-    trigger_if = {
-        limit = { $SPELL$ = flag:summon_demon }
-        wc_can_start_summon_trigger = yes
-    }
     trigger_if = {
         limit = {
             spell_hack_activated_trigger = no
@@ -4803,15 +4831,6 @@ can_select_spell_trigger = {
         trigger_if = {
             limit = { wc_ai_tracing_trigger = yes exists = scope:wc_trace_known }
             save_temporary_scope_as = wc_trace_free
-        }
-        trigger_if = {
-            limit = {
-                OR = {
-                    any_relation = { type = master count >= 1 }
-                    any_relation = { type = summoner count >= 1 }
-                }
-            }
-            NOT = { spell_cant_be_cast_on_behalf_trigger = { SPELL = $SPELL$ } }
         }
     }
     trigger_else_if = {
@@ -4855,10 +4874,16 @@ can_select_spell_trigger = {
             }
         }
     }
+    trigger_if = {
+        limit = { wc_ai_selecting_cast_trigger = yes }
+        wc_spell_start_allowed_trigger = { SPELL = $SPELL$ }
+    }
 }
 
 
 wc_ai_delegate_available_trigger = {
+    scope:initiator = { is_ai = yes }
+    wc_spell_order_access_trigger = { OWNER = scope:initiator BASIS = $BASIS$ }
     wc_spellcaster_eligible_trigger = yes
     is_ai = yes
     is_any_spell_castable_trigger = yes

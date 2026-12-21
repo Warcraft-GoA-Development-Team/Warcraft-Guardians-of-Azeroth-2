@@ -300,6 +300,89 @@ satisfy_spell_in_class_triggers_character_gui = {
     satisfy_spell_in_class_triggers_character = { SPELL = $SPELL$ TARGET = $TARGET$ CLASS = $CLASS$ }
 }
 
+# Access is independent of the spellbook, mana, cooldowns and whether the client knows magic.
+wc_spell_participant_present_trigger = {
+    is_alive = yes
+    NOR = {
+        has_trait = in_twisting_nether
+        has_character_flag = dispelled
+    }
+}
+
+# Character scope is the executor. A task flag on a former employer is insufficient.
+wc_has_court_spell_task_trigger = {
+    has_court_position = court_caster_court_position
+    exists = employer
+    employer.court_position:court_caster_court_position ?= this
+    employer = { has_variable = court_caster_task_cast_spells }
+}
+
+# Bind the order to one specific client and one basis, even for a mage with multiple roles.
+# summoned/thrall are named from the client's side. On the mage they are summoner/master.
+wc_spell_order_access_trigger = {
+    custom_tooltip = {
+        text = wc_spell_order_unavailable
+        exists = $OWNER$
+        this != $OWNER$
+        wc_spell_participant_present_trigger = yes
+        $OWNER$ = { wc_spell_participant_present_trigger = yes }
+    }
+    trigger_if = {
+        limit = { $BASIS$ = flag:court }
+        custom_tooltip = {
+            text = wc_spell_order_court_required
+            wc_has_court_spell_task_trigger = yes
+            employer ?= $OWNER$
+        }
+    }
+    trigger_else_if = {
+        limit = { $BASIS$ = flag:summoned }
+        custom_tooltip = {
+            text = wc_spell_order_summoner_required
+            has_relation_summoner = $OWNER$
+        }
+    }
+    trigger_else_if = {
+        limit = { $BASIS$ = flag:thrall }
+        custom_tooltip = {
+            text = wc_spell_order_master_required
+            has_relation_master = $OWNER$
+        }
+    }
+    trigger_else = { always = no }
+}
+
+# Called on the selected mage. Opening a personal book never requires a court task.
+wc_manual_spell_access_trigger = {
+    $PLAYER$ = { is_ai = no }
+    trigger_if = {
+        limit = { this = $PLAYER$ }
+        wc_spell_participant_present_trigger = yes
+    }
+    trigger_else = {
+        exists = $PLAYER$.var:wc_spell_order_basis
+        wc_spell_order_access_trigger = { OWNER = $PLAYER$ BASIS = $PLAYER$.var:wc_spell_order_basis }
+    }
+}
+
+# Called on the player. A secondary interaction checks its own pinned caster after GUI close.
+wc_spellbook_access_trigger = {
+    exists = var:real_caster
+    trigger_if = {
+        limit = { OR = { has_variable = casting_on_behalf has_variable = wc_spell_order_basis } }
+        var:spellbook_open ?= yes
+        var:casting_on_behalf ?= var:real_caster
+        var:real_caster != this
+    }
+    trigger_else = { var:real_caster ?= this }
+    var:real_caster ?= { wc_manual_spell_access_trigger = { PLAYER = root } }
+}
+
+wc_can_confirm_spellbook_trigger = {
+    wc_spellbook_access_trigger = yes
+    var:real_caster ?= { can_cast_selected_spell_trigger = yes }
+}
+
 is_any_spell_castable_trigger = {
     can_cast_another_spell_trigger = yes
     wc_can_continue_casting_trigger = yes
@@ -508,8 +591,8 @@ should_spell_cast_invalidate_trigger = {
 can_cast_selected_spell_trigger = {
     exists = var:current_spell_name
     trigger_if = {
-        limit = { var:current_spell_name ?= flag:summon_demon }
-        wc_can_start_summon_trigger = yes
+        limit = { wc_ai_selecting_cast_trigger = yes }
+        wc_spell_start_allowed_trigger = { SPELL = var:current_spell_name }
     }
     trigger_if = {
         limit = {
