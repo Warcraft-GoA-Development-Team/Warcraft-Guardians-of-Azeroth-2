@@ -142,6 +142,12 @@ wc_ai_prepare_spell_context_effect = {
             }
             spell_hack_activated_trigger = no
             wc_can_select_named_spell_trigger = { SPELL = mind_blast }
+            trigger_if = {
+                limit = { wc_ai_special_spell_mode_trigger = no }
+                has_variable = wc_current_mana_variable
+                has_sufficient_mana_for_spell_trigger = { SPELL = mind_blast }
+            }
+            trigger_else = { always = yes }
         }
         wc_ai_prepare_mind_blast_effect = yes
     }
@@ -327,6 +333,8 @@ wc_run_ai_spell_attempt_effect = {
         limit = { exists = scope:wc_ai_candidates_for }
         wc_ai_clear_spell_candidates_effect = yes
     }
+    # Mind Blast can prepare targets even if no school survives the attempt.
+    every_in_list = { list = wc_ai_mind_blast_candidates remove_from_list = wc_ai_mind_blast_candidates }
     # Also clear an abandoned selection (no school, rank or legal target).
     remove_variable = current_secondary_interaction
     remove_variable = current_secondary_interaction_target
@@ -1199,22 +1207,49 @@ wc_ai_offer_cauterize_target_effect = {
     }
 }
 
-# CK3 only enumerates outgoing hooks. Share the reverse lookup across casters;
-# only the list of potential holders is cached, never the hook or its strength.
-wc_ai_prepare_mind_blast_effect = {
+# Snapshot outgoing hooks once on demand. A hook on B belongs in B's incoming list.
+wc_ai_ensure_mind_blast_index_effect = {
     if = {
-        limit = { NOT = { has_global_variable = wc_ai_mind_blast_cache_ready } }
-        every_living_character = {
-            limit = { any_hooked_character = { always = yes } }
-            add_to_global_variable_list = { name = wc_ai_mind_blast_holders target = this days = 30 }
+        # A timed global flag can expire a day before character list entries.
+        limit = {
+            trigger_if = {
+                limit = { has_global_variable = wc_ai_mind_blast_refresh_day }
+                global_var:wc_ai_mind_blast_refresh_day <= wc_spell_today
+            }
+            trigger_else = { always = yes }
         }
-        set_global_variable = { name = wc_ai_mind_blast_cache_ready value = yes days = 30 }
-    }
-    if = {
-        limit = { has_global_variable_list = wc_ai_mind_blast_holders }
         every_in_global_list = {
-            variable = wc_ai_mind_blast_holders
-            limit = { is_alive = yes has_hook = scope:caster }
+            variable = wc_ai_mind_blast_indexed_characters
+            limit = { exists = this is_alive = yes has_variable_list = wc_ai_mind_blast_hook_holders }
+            clear_variable_list = wc_ai_mind_blast_hook_holders
+        }
+        clear_global_variable_list = wc_ai_mind_blast_indexed_characters
+        every_living_character = {
+            save_temporary_scope_as = wc_mb_holder
+            every_hooked_character = {
+                limit = {
+                    exists = this
+                    is_alive = yes
+                    NOT = { is_target_in_variable_list = { name = wc_ai_mind_blast_hook_holders target = scope:wc_mb_holder } }
+                }
+                if = {
+                    limit = { NOT = { any_in_list = { variable = wc_ai_mind_blast_hook_holders } } }
+                    add_to_global_variable_list = { name = wc_ai_mind_blast_indexed_characters target = this }
+                }
+                add_to_variable_list = { name = wc_ai_mind_blast_hook_holders target = scope:wc_mb_holder }
+            }
+        }
+        set_global_variable = { name = wc_ai_mind_blast_refresh_day value = { value = current_date add = 30 } }
+    }
+}
+
+# Orders use the caster's hooks and secrets, not the employer's.
+wc_ai_prepare_mind_blast_effect = {
+    wc_ai_ensure_mind_blast_index_effect = yes
+    scope:caster = {
+        every_in_list = {
+            variable = wc_ai_mind_blast_hook_holders
+            limit = { exists = this is_alive = yes has_hook = scope:caster }
             wc_ai_offer_mind_blast_target_effect = yes
         }
     }
