@@ -183,6 +183,58 @@ wc_run_ai_spell_attempt_effect = {
         limit = { wc_ai_special_spell_mode_trigger = no }
         wc_ai_build_spell_candidates_effect = yes
     }
+    wc_ai_roll_spell_effect = yes
+    if = {
+        limit = { exists = scope:wc_ai_unaffordable }
+        # The draw already removed the spell. Never roll an empty pool or rebuild known_spells.
+        if = {
+            limit = {
+                OR = {
+                    any_in_list = { list = possible_life_spells count >= 1 }
+                    any_in_list = { list = possible_death_spells count >= 1 }
+                    any_in_list = { list = possible_disorder_spells count >= 1 }
+                    any_in_list = { list = possible_order_spells count >= 1 }
+                    any_in_list = { list = possible_light_spells count >= 1 }
+                    any_in_list = { list = possible_shadow_spells count >= 1 }
+                    any_in_list = { list = possible_elemental_fire_spells count >= 1 }
+                    any_in_list = { list = possible_elemental_air_spells count >= 1 }
+                    any_in_list = { list = possible_elemental_earth_spells count >= 1 }
+                    any_in_list = { list = possible_elemental_water_spells count >= 1 }
+                }
+            }
+            clear_saved_scope = wc_ai_unaffordable
+            clear_saved_scope = cur_spell
+            remove_variable = current_spell_class
+            remove_variable = current_spell_name
+            remove_variable = current_spell_rank
+            remove_variable = current_spell_mana_cost
+            remove_variable = current_target_type
+            remove_variable = elemental_type
+            wc_ai_roll_spell_effect = yes
+        }
+        if = {
+            limit = { exists = scope:wc_ai_unaffordable }
+            if = {
+                limit = { wc_ai_tracing_trigger = yes }
+                wc_ai_trace_selection_effect = yes
+                wc_ai_trace_record_effect = { RESULT = f_mana }
+            }
+            clear_saved_scope = wc_ai_unaffordable
+        }
+    }
+    if = {
+        limit = { exists = scope:wc_ai_candidates_for }
+        wc_ai_clear_spell_candidates_effect = yes
+    }
+    # Mind Blast can prepare targets even if no school survives the attempt.
+    every_in_list = { list = wc_ai_mind_blast_candidates remove_from_list = wc_ai_mind_blast_candidates }
+    # Also clear an abandoned selection (no school, rank or legal target).
+    remove_variable = current_secondary_interaction
+    remove_variable = current_secondary_interaction_target
+    remove_magic_variables = yes
+}
+
+wc_ai_roll_spell_effect = {
     if = {
         # No ordinary candidates means there is no school to roll.
         limit = { OR = { scope:wc_ai_candidates_for ?= this wc_ai_special_spell_mode_trigger = yes } }
@@ -329,16 +381,6 @@ wc_run_ai_spell_attempt_effect = {
         else_if = { limit = { exists = scope:wc_trace_known } wc_ai_trace_record_effect = { RESULT = p_unavailable } }
         else = { wc_ai_trace_record_effect = { RESULT = p_no_match } }
     }
-    if = {
-        limit = { exists = scope:wc_ai_candidates_for }
-        wc_ai_clear_spell_candidates_effect = yes
-    }
-    # Mind Blast can prepare targets even if no school survives the attempt.
-    every_in_list = { list = wc_ai_mind_blast_candidates remove_from_list = wc_ai_mind_blast_candidates }
-    # Also clear an abandoned selection (no school, rank or legal target).
-    remove_variable = current_secondary_interaction
-    remove_variable = current_secondary_interaction_target
-    remove_magic_variables = yes
 }
 
 # The caster has already prepared ordinary candidates. Special modes still use the full school.
@@ -354,6 +396,7 @@ wc_ai_pick_school_spell_effect = {
             }
             save_scope_as = cur_spell
             scope:caster = { set_variable = { name = current_spell_name value = scope:cur_spell } }
+            remove_from_list = possible_$CLASS$_spells
         }
     }
     else = {
@@ -581,6 +624,43 @@ set_spell_target_type_effect = {
     remove_variable = old_target_type
 }
 
+# Only ordinary AI casts have a prepared candidate pool. The base rank comes from
+# known_spells. A known third rank does not imply the caster knows the second.
+wc_ai_try_cheaper_rank_effect = {
+    if = {
+        limit = {
+            var:current_spell_rank > 1
+            NOT = { var:current_spell_name = flag:create_portal } # Route and rank are a pair.
+        }
+        if = {
+            limit = {
+                var:current_spell_rank = 3
+                any_in_list = { variable = known_rank_2_spells this = scope:spell_being_ranked }
+            }
+            set_variable = { name = current_spell_rank value = 2 }
+            set_spell_target_type_effect = yes
+        }
+        if = {
+            limit = { has_sufficient_mana_trigger = no }
+            set_variable = { name = current_spell_rank value = 1 }
+            set_spell_target_type_effect = yes
+        }
+    }
+    if = {
+        limit = {
+            has_sufficient_mana_trigger = no
+            # A character in an earthquake can reduce Earth Spike's cost by 20%.
+            # Round the lower bound down and check the exact price after selection.
+            trigger_if = {
+                limit = { var:current_spell_name = flag:earth_spike var:current_spell_rank = 1 }
+                var:wc_current_mana_variable < { value = var:current_spell_mana_cost multiply = 0.8 floor = yes }
+            }
+            trigger_else = { always = yes }
+        }
+        save_temporary_scope_as = wc_ai_unaffordable
+    }
+}
+
 select_spell_rank_ai_effect = { # Stage 5
     
     if = {
@@ -632,17 +712,22 @@ select_spell_rank_ai_effect = { # Stage 5
                 has_variable = current_spell_rank
                 has_variable = current_target_type
             }
-            if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_selection_effect = yes }
             if = {
-                limit = {
-                    debug_only = yes
-                }
-                change_global_variable = {
-                    name = ai_spells_pre_cast_stage_5
-                    add = 1
-                }
+                limit = { scope:wc_ai_candidates_for ?= this has_sufficient_mana_trigger = no }
+                wc_ai_try_cheaper_rank_effect = yes
             }
-            select_target_ai_effect = yes
+            if = {
+                limit = { NOT = { exists = scope:wc_ai_unaffordable } }
+                if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_selection_effect = yes }
+                if = {
+                    limit = { debug_only = yes }
+                    change_global_variable = {
+                        name = ai_spells_pre_cast_stage_5
+                        add = 1
+                    }
+                }
+                select_target_ai_effect = yes
+            }
         }
         else_if = {
             limit = { wc_ai_tracing_trigger = yes }
@@ -1676,6 +1761,19 @@ select_target_ai_effect = { # Stage 6
                 add = 1
             }
         }
+        # These prices depend on the actual recipient or number of targets.
+        if = {
+            limit = {
+                scope:wc_ai_candidates_for ?= this
+                OR = {
+                    var:current_spell_name = flag:earth_spike
+                    var:current_spell_name = flag:backdraft
+                    var:current_spell_name = flag:power_word_barrier
+                }
+            }
+            execute_scoped_spell_effect = { SPELL = var:current_spell_name EFFECT = set_spell_mana_cost_variable_effect }
+            if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_selection_effect = yes }
+        }
         set_secondary_variables_ai_effect = yes
     }
     else_if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_target } }
@@ -1960,6 +2058,11 @@ cast_spell_effect_ai = { # Stage 8
                 add = 1
             }
         }
+    }
+    # A target-dependent price can still exceed the budget after the search.
+    else_if = {
+        limit = { scope:wc_ai_candidates_for ?= this has_sufficient_mana_trigger = no }
+        if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_mana } }
     }
     else = {
         if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_final } }
