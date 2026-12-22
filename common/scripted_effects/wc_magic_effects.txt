@@ -1478,75 +1478,6 @@ spell_cast_effect_elemental = {
     spell_cast_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
 }
 
-update_spell_cooldown_effect = {
-    if = {
-        limit = {
-            var:$SPELL$_cd > 0
-        }
-        change_variable = {
-            name = $SPELL$_cd
-            add = -5
-        }
-        if = {
-            limit = {
-                is_ai = no # Not calculated for ai character division is too expensive and a player can't see it in their gui anyway
-            }
-            set_variable = {
-                name = $SPELL$_cd_percent_first # for gui
-                value = {
-                    add = 1
-                    add = {
-                        value = {
-                            add = var:$SPELL$_cd # e.g. 80 days left
-                            divide = wc_spell_$SPELL$_cooldown_value # 80 / 120 = 0.66 left
-                            multiply = -1 # 1 - 0.66 = 0.33
-                        }
-                    }
-                    multiply = 100 # 0.33 * 100 = 33% done, 66% remaning.
-                }
-            }
-            set_variable = {
-                name = $SPELL$_cd_percent
-                value = {
-                    add = 100
-                    subtract = var:$SPELL$_cd_percent_first
-                }
-            }
-            remove_variable = $SPELL$_cd_percent_first
-        }
-        else = {
-            set_variable = {
-                name = $SPELL$_cd_percent
-                value = 0
-            }
-        }
-    }
-    else = {
-        remove_variable = $SPELL$_cd
-        remove_variable = $SPELL$_cd_percent
-        remove_list_variable = {
-            name = spells_cd
-            target = flag:$SPELL$
-        }
-        set_variable = {
-            name = off_cooldown_spell
-            value = flag:$SPELL$
-        }
-        send_interface_message = {
-            title = spell_off_cooldown_title
-            type = msg_spell_off_cooldown
-            desc = wc_spell_off_cooldown_name
-            left_icon = root
-        }
-        remove_variable = off_cooldown_spell
-    }
-    if = { limit = { $RANK$ = 2 } } # error suppression
-    if = { limit = { flag:$TYPE$ = flag:none } } # error suppression
-}
-update_spell_cooldown_effect_elemental = {
-    update_spell_cooldown_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
-}
-
 add_spell_progression_effect = {
     # Only rebuild roles when an intermediate validity check needs them.
     clear_saved_scope = wc_ai_army_side
@@ -2576,37 +2507,92 @@ magic_buff_maintenance_effect = { # Monthly Maint
     }
 }
 
-put_spell_on_cooldown_effect = {
+# One deadline per caster/spell. Delayed actions keep their own copy of both
+# saved values. A reset or reduction simply invalidates the previous callback.
+wc_schedule_spell_cooldown_effect = {
+    set_variable = {
+        name = $SPELL$_cd_end
+        value = { value = current_date add = $DAYS$ }
+    }
+    save_scope_value_as = { name = wc_cooldown_spell value = flag:$SPELL$ }
+    save_scope_value_as = { name = wc_cooldown_due_day value = var:$SPELL$_cd_end }
+    trigger_event = { on_action = wc_spell_cooldown_due days = wc_spell_cooldown_delay_days }
+}
+
+wc_clear_spell_cooldown_effect = {
+    remove_list_variable = { name = spells_cd target = flag:$SPELL$ }
+    remove_variable = $SPELL$_cd_end
+    remove_variable = $SPELL$_cd_duration
+}
+
+# Also used when another effect touches this pair before its due action runs.
+wc_finish_due_spell_cooldown_effect = {
+    if = {
+        limit = { NOT = { has_variable = $SPELL$_cd_end } }
+        if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCCD missing_deadline $SPELL$" }
+        wc_clear_spell_cooldown_effect = { SPELL = $SPELL$ }
+    }
+    else_if = {
+        limit = { var:$SPELL$_cd_end <= wc_spell_today }
+        wc_clear_spell_cooldown_effect = { SPELL = $SPELL$ }
+        if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCCD finish $SPELL$" }
+        set_variable = { name = off_cooldown_spell value = flag:$SPELL$ }
+        send_interface_message = {
+            title = spell_off_cooldown_title
+            type = msg_spell_off_cooldown
+            desc = wc_spell_off_cooldown_name
+            left_icon = this
+        }
+        remove_variable = off_cooldown_spell
+    }
+}
+
+wc_expire_scheduled_spell_effect = {
     if = {
         limit = {
-            NOT = {
-                spell_on_cooldown_trigger = { SPELL = flag:$SPELL$ }
+            wc_cooldown_listed_trigger = { SPELL = flag:$SPELL$ }
+            OR = {
+                NOT = { has_variable = $SPELL$_cd_end }
+                var:$SPELL$_cd_end ?= scope:wc_cooldown_due_day
             }
         }
+        wc_finish_due_spell_cooldown_effect = { SPELL = $SPELL$ }
+    }
+    else_if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCCD stale $SPELL$" }
+    if = { limit = { $RANK$ = 2 } } # dispatcher signature
+    if = { limit = { flag:$TYPE$ = flag:none } }
+}
 
-        add_to_variable_list = {
-            name = spells_cd
-            target = flag:$SPELL$
+wc_expire_scheduled_spell_effect_elemental = {
+    wc_expire_scheduled_spell_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
+}
+
+put_spell_on_cooldown_effect = {
+    if = {
+        limit = { wc_cooldown_listed_trigger = { SPELL = flag:$SPELL$ } }
+        wc_finish_due_spell_cooldown_effect = { SPELL = $SPELL$ }
+    }
+    if = {
+        limit = { NOT = { has_variable = $SPELL$_cd_end } }
+        # Preserve the spell's own rounding, then round any fractional day up once.
+        save_temporary_scope_value_as = {
+            name = wc_cd_initial_days
+            value = { value = wc_spell_$SPELL$_cooldown_value ceiling = yes }
         }
-
-        set_variable = {
-            name = $SPELL$_cd
-            value = wc_spell_$SPELL$_cooldown_value
-        }
-        # A cooldown can start without a regular cast (e.g. Reverse Causality).
-        wc_ensure_spell_loop_effect = yes
-
         if = {
-            limit = {
-                has_character_flag = void_shield_flag
-            }
+            limit = { scope:wc_cd_initial_days > 0 }
+            set_variable = { name = $SPELL$_cd_duration value = scope:wc_cd_initial_days }
+            add_to_variable_list = { name = spells_cd target = flag:$SPELL$ }
+            wc_schedule_spell_cooldown_effect = { SPELL = $SPELL$ DAYS = scope:wc_cd_initial_days }
+            if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCCD start $SPELL$" }
+        }
+        if = {
+            limit = { has_character_flag = void_shield_flag }
             remove_character_flag = void_shield_flag
         }
     }
-
-    if = { limit = { $RANK$ = 2 } } # error suppression
-
-    if = { limit = { flag:$TYPE$ = flag:poop } } # error suppression
+    if = { limit = { $RANK$ = 2 } } # dispatcher signature
+    if = { limit = { flag:$TYPE$ = flag:none } }
 }
 
 put_spell_on_cooldown_effect_elemental = {
@@ -2615,19 +2601,16 @@ put_spell_on_cooldown_effect_elemental = {
 
 remove_spell_cooldown_effect = {
     if = {
-        limit = {
-            has_variable = $SPELL$_cd
-            var:$SPELL$_cd > 0
+        limit = { wc_cooldown_listed_trigger = { SPELL = flag:$SPELL$ } }
+        if = {
+            limit = { wc_spell_cooldown_pending_trigger = { SPELL = $SPELL$ } }
+            wc_clear_spell_cooldown_effect = { SPELL = $SPELL$ }
+            if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCCD reset $SPELL$" }
         }
-        remove_variable = $SPELL$_cd
-        remove_variable = $SPELL$_cd_percent
-        remove_list_variable = {
-            name = spells_cd
-            target = flag:$SPELL$
-        }
+        else = { wc_finish_due_spell_cooldown_effect = { SPELL = $SPELL$ } }
     }
-    if = { limit = { $RANK$ = 2 } } # error suppression
-    if = { limit = { flag:$TYPE$ = flag:poop } } # error suppression
+    if = { limit = { $RANK$ = 2 } } # dispatcher signature
+    if = { limit = { flag:$TYPE$ = flag:none } }
 }
 
 remove_spell_cooldown_effect_elemental = {
@@ -2734,29 +2717,82 @@ set_spell_secondary_interaction_effect = {
     }
 }
 
-wc_halve_cooldown_effect = {
-    change_variable = {
-        name = $SPELL$_cd
-        multiply = 0.5
-    }
-    if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_special_effect = { SPELL = $SPELL$ } }
-
-    set_variable = {
-        name = $SPELL$_cd_percent # for gui
-        value = {
-            add = 1
-            add = {
-                value = {
-                    add = var:$SPELL$_cd # e.g. 80 days left
-                    divide = wc_spell_$SPELL$_cooldown_value # 80 / 120 = 0.66 left
-                    multiply = -1 # 1 - 0.66 = 0.33
-                }
+# Snapshot first: removing entries while selecting them can skip neighbours.
+# Only live, non-ritual entries count towards Heart of the Wild's limit.
+wc_reset_spell_group_effect = {
+    save_temporary_scope_as = wc_cd_reset_owner
+    every_in_list = {
+        variable = spells_cd
+        limit = {
+            NOT = { spell_is_ritual_trigger = { SPELL = this } }
+            trigger_if = {
+                limit = { flag:$GROUP$ = flag:shadow }
+                is_target_in_global_variable_list = { name = shadow_spells target = this }
             }
-            multiply = 100 # 0.33 * 100 = 33% done, 66% remaning.
+            trigger_else = { always = yes }
+        }
+        if = {
+            limit = {
+                trigger_if = {
+                    limit = { $MAXIMUM$ > 0 has_local_variable_list = wc_cd_resets }
+                    local_variable_list_size = { name = wc_cd_resets value < $MAXIMUM$ }
+                }
+                trigger_else = { always = yes }
+                wc_active_cooldown_entry_trigger = yes
+            }
+            add_to_local_variable_list = { name = wc_cd_resets target = this }
         }
     }
-    if = { limit = { $RANK$ = 2 } } # error suppression
-    if = { limit = { flag:$TYPE$ = flag:poop } } # error suppression
+    every_in_local_list = {
+        variable = wc_cd_resets
+        save_temporary_scope_as = wc_cd_reset_spell
+        scope:wc_cd_reset_owner = {
+            wc_dispatch_spell_effect = { SPELL = scope:wc_cd_reset_spell EFFECT = remove_spell_cooldown_effect RANK = 0 }
+        }
+    }
+    clear_local_variable_list = wc_cd_resets
+}
+
+# Change the remaining time only. The GUI denominator stays fixed until reset.
+wc_shorten_spell_cooldown_effect = {
+    if = {
+        limit = { wc_cooldown_listed_trigger = { SPELL = flag:$SPELL$ } }
+        if = {
+            limit = { wc_spell_cooldown_pending_trigger = { SPELL = $SPELL$ } }
+            save_temporary_scope_value_as = {
+                name = wc_cd_remaining
+                value = { value = var:$SPELL$_cd_end subtract = current_date }
+            }
+            save_temporary_scope_value_as = {
+                name = wc_cd_shortened
+                value = {
+                    value = scope:wc_cd_remaining
+                    multiply = $FACTOR$
+                    subtract = $DAYS$
+                    ceiling = yes
+                    min = 0
+                }
+            }
+            if = {
+                limit = { scope:wc_cd_shortened = 0 }
+                wc_clear_spell_cooldown_effect = { SPELL = $SPELL$ }
+                if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCCD reset $SPELL$" }
+            }
+            else_if = {
+                limit = { scope:wc_cd_shortened < scope:wc_cd_remaining }
+                wc_schedule_spell_cooldown_effect = { SPELL = $SPELL$ DAYS = scope:wc_cd_shortened }
+                if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCCD reschedule $SPELL$" }
+            }
+        }
+        else = { wc_finish_due_spell_cooldown_effect = { SPELL = $SPELL$ } }
+    }
+}
+
+wc_halve_cooldown_effect = {
+    wc_shorten_spell_cooldown_effect = { SPELL = $SPELL$ FACTOR = 0.5 DAYS = 0 }
+    if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_special_effect = { SPELL = $SPELL$ } }
+    if = { limit = { $RANK$ = 2 } } # dispatcher signature
+    if = { limit = { flag:$TYPE$ = flag:none } }
 }
 
 wc_halve_cooldown_effect_elemental = {
@@ -2770,18 +2806,14 @@ wc_reverse_causality_effect = {
         RANK = 1
         TYPE = $TYPE$
     }
-    var:$SPELL$_cd = {
-        save_scope_as = duration
-    }
-    set_variable = {
-        name = reverse_causality_mult
-        value = {
-            add = {
-                value = var:$SPELL$_cd
-                divide = 365
-            }
+    if = {
+        limit = { has_variable = $SPELL$_cd_duration }
+        save_scope_value_as = { name = duration value = var:$SPELL$_cd_duration }
+        set_variable = {
+            name = reverse_causality_mult
+            value = { value = scope:duration divide = 365 }
+            days = wc_current_spell_duration
         }
-        days = wc_current_spell_duration
     }
     if = { limit = { $RANK$ = 2 } } # error suppression
     if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_special_effect = { SPELL = $SPELL$ } }

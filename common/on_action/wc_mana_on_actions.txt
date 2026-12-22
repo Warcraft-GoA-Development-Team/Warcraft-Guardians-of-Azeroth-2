@@ -57,6 +57,7 @@ wc_on_spell_progression = {
 
 wc_spell_progression_tick = {
     effect = {
+        if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCCD tick" }
         every_in_list = {
             variable = current_spells_casting
             save_scope_as = casting_spell
@@ -67,27 +68,32 @@ wc_spell_progression_tick = {
                 }
             }
         }
-        every_in_list = {
-            variable = spells_cd
-            save_scope_as = cd_spell
-            root = {
-                execute_scoped_spell_effect = {
-                    SPELL = scope:cd_spell
-                    EFFECT = update_spell_cooldown_effect
-                }
-            }
-        }
-        # A finish can start another cast or add a cooldown during this tick.
+        # A completion can start another cast during this tick.
         if = {
-            limit = {
-                OR = {
-                    any_in_list = { variable = current_spells_casting }
-                    any_in_list = { variable = spells_cd }
-                }
-            }
+            limit = { any_in_list = { variable = current_spells_casting } }
             trigger_event = { on_action = wc_spell_progression_tick days = 5 }
         }
         else = { remove_variable = wc_spell_loop_active }
+    }
+}
+
+# Delayed on the actual caster. Use the raw dispatcher so a timer never
+# rebuilds casting roles or writes the rank of the currently selected spell.
+wc_spell_cooldown_due = {
+    effect = {
+        if = {
+            limit = {
+                exists = root
+                is_alive = yes
+                exists = scope:wc_cooldown_spell
+                exists = scope:wc_cooldown_due_day
+            }
+            wc_dispatch_spell_effect = {
+                SPELL = scope:wc_cooldown_spell
+                EFFECT = wc_expire_scheduled_spell_effect
+                RANK = 0
+            }
+        }
     }
 }
 
@@ -876,9 +882,7 @@ wc_on_spell_cast_finish_character = {
             }
 
             scope:current_target_character = {
-                # A bare flag:x in SPELL breaks the switch ("Scope type flag can not be used in event target links"), pass it as a scope
-                save_temporary_scope_value_as = { name = scorch_spell value = flag:scorch }
-                execute_scoped_spell_effect = { SPELL = scope:scorch_spell EFFECT = remove_spell_cooldown_effect }
+                remove_spell_cooldown_effect = { SPELL = scorch RANK = 0 TYPE = order }
             }
         }
 

@@ -455,14 +455,64 @@ can_cast_spell_on_character_trigger = {
     execute_scoped_spell_trigger = { TRIGGER = has_sufficient_mana_for_spell_trigger SPELL = $SPELL$ }
 }
 
+# Flags missing from the list are the common case. Do not resolve a dynamic
+# spell key or read a date until membership has been established.
+wc_cooldown_listed_trigger = {
+    has_variable_list = spells_cd
+    is_target_in_variable_list = { name = spells_cd target = $SPELL$ }
+}
+
+wc_spell_cooldown_pending_trigger = {
+    trigger_if = {
+        limit = { has_variable = $SPELL$_cd_end }
+        var:$SPELL$_cd_end > wc_spell_today
+    }
+    trigger_else = { always = no }
+}
+
 spell_on_cooldown_trigger = {
     custom_description = {
         text = spell_on_cooldown_trigger
-        AND = {
+        trigger_if = {
+            limit = { wc_cooldown_listed_trigger = { SPELL = $SPELL$ } }
+            execute_scoped_spell_trigger = { SPELL = $SPELL$ TRIGGER = wc_spell_cooldown_pending_trigger }
+        }
+        trigger_else = { always = no }
+    }
+}
+
+wc_named_spell_on_cooldown_trigger = {
+    custom_description = {
+        text = spell_on_cooldown_trigger
+        trigger_if = {
+            limit = { wc_cooldown_listed_trigger = { SPELL = flag:$SPELL$ } }
+            wc_spell_cooldown_pending_trigger = { SPELL = $SPELL$ }
+        }
+        trigger_else = { always = no }
+    }
+}
+
+# Inside the owner's spells_cd list. A due action may run later today.
+wc_active_cooldown_entry_trigger = {
+    save_temporary_scope_as = wc_checked_cd_spell
+    prev = {
+        execute_scoped_spell_trigger = { SPELL = scope:wc_checked_cd_spell TRIGGER = wc_spell_cooldown_pending_trigger }
+    }
+}
+
+wc_has_active_cooldowns_trigger = {
+    trigger_if = {
+        limit = {
             has_variable_list = spells_cd
-            is_target_in_variable_list = { name = spells_cd target = $SPELL$ }
+            variable_list_size = { name = spells_cd value >= $COUNT$ }
+        }
+        any_in_list = {
+            variable = spells_cd
+            count >= $COUNT$
+            wc_active_cooldown_entry_trigger = yes
         }
     }
+    trigger_else = { always = no }
 }
 
 already_channeling_spell_trigger = {
@@ -481,17 +531,16 @@ ritual_on_cooldown_trigger = {
                 spell_is_ritual_trigger = { SPELL = $SPELL$ }
             }
             OR = {
-                any_spell_trigger = { TRIGGER = ritual_on_cooldown_sub_trigger }
                 has_character_flag = any_ritual_cd
+                any_in_list = {
+                    variable = spells_cd
+                    spell_is_ritual_trigger = { SPELL = this }
+                    wc_active_cooldown_entry_trigger = yes
+                }
             }
         }
         trigger_else = { always = no }
     }
-}
-
-ritual_on_cooldown_sub_trigger = {
-    spell_is_ritual_trigger = { SPELL = $SPELL$ }
-    spell_on_cooldown_trigger = { SPELL = $SPELL$ }
 }
 
 has_unlocked_spell_rank_trigger = {
@@ -4809,6 +4858,18 @@ wc_valid_summon_interaction_trigger = {
 
 
 can_select_spell_trigger = {
+    wc_check_spell_selection_trigger = {
+        SPELL = $SPELL$ CD_CHECK = spell_on_cooldown_trigger CD_KEY = $SPELL$
+    }
+}
+
+wc_can_select_named_spell_trigger = {
+    wc_check_spell_selection_trigger = {
+        SPELL = flag:$SPELL$ CD_CHECK = wc_named_spell_on_cooldown_trigger CD_KEY = $SPELL$
+    }
+}
+
+wc_check_spell_selection_trigger = {
     trigger_if = {
         limit = {
             spell_hack_activated_trigger = no
@@ -4820,9 +4881,7 @@ can_select_spell_trigger = {
             ritual_on_cooldown_trigger = {
                 SPELL = $SPELL$
             }
-            spell_on_cooldown_trigger = {
-                SPELL = $SPELL$
-            }
+            $CD_CHECK$ = { SPELL = $CD_KEY$ }
             is_casting_spell_trigger = {
                 SPELL = $SPELL$
             }
@@ -4856,9 +4915,7 @@ can_select_spell_trigger = {
             NOT = { spell_is_ritual_trigger = { SPELL = $SPELL$ } }
         }
 
-        spell_on_cooldown_trigger = {
-            SPELL = $SPELL$
-        }
+        $CD_CHECK$ = { SPELL = $CD_KEY$ }
     }
     trigger_else = {
         custom_tooltip = {
@@ -4866,9 +4923,7 @@ can_select_spell_trigger = {
             NOT = { spell_is_ritual_trigger = { SPELL = $SPELL$ } }
         }
         NOT = {
-            spell_on_cooldown_trigger = {
-                SPELL = $SPELL$
-            }
+            $CD_CHECK$ = { SPELL = $CD_KEY$ }
         }
         NOT = {
             is_casting_spell_trigger = {
