@@ -110,25 +110,14 @@ wc_ai_prepare_spell_context_effect = {
     save_scope_as = real_caster
     set_variable = { name = real_caster value = this }
     remove_variable = current_spell_name
-    if = {
-        limit = {
-            OR = {
-                is_known_spell_trigger = { SPELL = flag:create_portal }
-                wc_convoke_active_trigger = yes
-            }
-            wc_portal_needs_route_trigger = yes
-            wc_can_select_named_spell_trigger = { SPELL = create_portal }
-            has_sufficient_mana_for_spell_trigger = { SPELL = create_portal }
-        }
-        wc_ai_plan_portal_effect = yes
-    }
     remove_variable = current_spell_class
+}
+
+# Special modes use global spell lists without a redraw. Keep their existing filters.
+wc_ai_prepare_special_spell_targets_effect = {
     if = {
         limit = {
-            OR = {
-                is_known_spell_trigger = { SPELL = flag:cauterize_wound }
-                wc_convoke_active_trigger = yes
-            }
+            wc_convoke_active_trigger = yes
             wc_ai_selecting_cast_trigger = yes
             wc_can_select_named_spell_trigger = { SPELL = cauterize_wound }
         }
@@ -142,12 +131,6 @@ wc_ai_prepare_spell_context_effect = {
             }
             spell_hack_activated_trigger = no
             wc_can_select_named_spell_trigger = { SPELL = mind_blast }
-            trigger_if = {
-                limit = { wc_ai_special_spell_mode_trigger = no }
-                has_variable = wc_current_mana_variable
-                has_sufficient_mana_for_spell_trigger = { SPELL = mind_blast }
-            }
-            trigger_else = { always = yes }
         }
         wc_ai_prepare_mind_blast_effect = yes
     }
@@ -189,6 +172,7 @@ wc_run_ai_spell_attempt_effect = {
         limit = { wc_ai_special_spell_mode_trigger = no }
         wc_ai_build_spell_candidates_effect = yes
     }
+    else = { wc_ai_prepare_special_spell_targets_effect = yes }
     wc_ai_roll_spell_effect = yes
     if = {
         # A failed target search and an unaffordable rank share a single redraw.
@@ -245,8 +229,6 @@ wc_run_ai_spell_attempt_effect = {
         limit = { exists = scope:wc_ai_candidates_for }
         wc_ai_clear_spell_candidates_effect = yes
     }
-    # Mind Blast can prepare targets even if no school survives the attempt.
-    every_in_list = { list = wc_ai_mind_blast_candidates remove_from_list = wc_ai_mind_blast_candidates }
     # Also clear an abandoned selection (no school, rank or legal target).
     remove_variable = current_secondary_interaction
     remove_variable = current_secondary_interaction_target
@@ -499,7 +481,19 @@ select_spell_ai_effect = { # Stage 4
                 add = 1
             }
         }
-        select_spell_rank_ai_effect = yes
+        # A portal's route determines its rank, target type and cost.
+        if = {
+            limit = { var:current_spell_name = flag:create_portal wc_portal_needs_route_trigger = yes }
+            wc_ai_plan_portal_effect = yes
+            if = {
+                limit = { NOT = { exists = scope:wc_portal_best_destination } }
+                wc_ai_missing_target_effect = yes
+            }
+        }
+        if = {
+            limit = { NOT = { exists = scope:wc_ai_no_target } }
+            select_spell_rank_ai_effect = yes
+        }
     }
     else_if = {
         limit = { wc_ai_tracing_trigger = yes }
@@ -1245,9 +1239,9 @@ wc_ai_select_seduction_target_effect = {
     }
 }
 
-# Collect once per attempt, before either roll. Keep the usual helpful targets
-# and include knights even when they have no council or court position.
+# Include knights even when they have no council or court position.
 wc_ai_prepare_cauterize_targets_effect = {
+    every_in_list = { list = wc_ai_cauterize_candidates remove_from_list = wc_ai_cauterize_candidates }
     wc_ai_offer_cauterize_target_effect = yes
     scope:initiator = { wc_ai_offer_cauterize_target_effect = yes }
     every_knight = { wc_ai_offer_cauterize_target_effect = yes }
@@ -1336,6 +1330,7 @@ wc_ai_ensure_mind_blast_index_effect = {
 
 # Orders use the caster's hooks and secrets, not the employer's.
 wc_ai_prepare_mind_blast_effect = {
+    every_in_list = { list = wc_ai_mind_blast_candidates remove_from_list = wc_ai_mind_blast_candidates }
     wc_ai_ensure_mind_blast_index_effect = yes
     scope:caster = {
         every_in_list = {
@@ -1367,11 +1362,17 @@ wc_ai_offer_mind_blast_target_effect = {
 }
 
 wc_ai_select_mind_blast_target_effect = {
+    if = {
+        limit = { scope:wc_ai_candidates_for ?= this }
+        wc_ai_prepare_mind_blast_effect = yes
+    }
     remove_variable = spell_recipient
     remove_variable = original_recipient
     ordered_in_list = {
         list = wc_ai_mind_blast_candidates
         order_by = wc_ai_mind_blast_score
+        position = 0
+        check_range_bounds = no
         if = {
             limit = { wc_ai_mind_blast_score >= -25 }
             save_scope_as = spell_target
@@ -1634,7 +1635,13 @@ wc_ai_select_non_army_target_effect = {
             var:current_spell_name = flag:cauterize_wound
             wc_ai_selecting_cast_trigger = yes
         }
-        # Reuse the normal single-target ranking, threshold and cast history.
+        # Only the special picker has already checked for injured candidates.
+        if = {
+            limit = { scope:wc_ai_candidates_for ?= this }
+            wc_ai_prepare_cauterize_targets_effect = yes
+        }
+        remove_variable = spell_recipient
+        remove_variable = original_recipient
         clear_variable_list = recommended_targets_list
         every_in_list = {
             list = wc_ai_cauterize_candidates
@@ -1793,6 +1800,19 @@ wc_ai_select_improved_body_target_effect = {
     }
 }
 
+# Missing routes and rejected targets use the same one-shot redraw as an unaffordable rank.
+wc_ai_missing_target_effect = {
+    clear_saved_scope = spell_target
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    remove_variable = create_portal_destination
+    clear_variable_list = spell_targets_list
+    clear_variable_list = recommended_targets_list
+    remove_variable = eligible_only
+    remove_variable = targets_amount
+    save_temporary_scope_as = wc_ai_no_target
+}
+
 select_target_ai_effect = { # Stage 6
     if = {
         limit = { var:current_spell_name = flag:crimson_binding wc_ai_selecting_cast_trigger = yes }
@@ -1884,14 +1904,15 @@ select_target_ai_effect = { # Stage 6
     else_if = {
         limit = {
             scope:wc_ai_candidates_for ?= this
-            OR = { var:current_spell_name = flag:mania var:current_spell_name = flag:judgement }
+            OR = {
+                var:current_spell_name = flag:mania
+                var:current_spell_name = flag:judgement
+                var:current_spell_name = flag:cauterize_wound
+                var:current_spell_name = flag:mind_blast
+                var:current_spell_name = flag:create_portal
+            }
         }
-        # A rejected score can leave spell_target set even without a recipient.
-        clear_saved_scope = spell_target
-        clear_variable_list = recommended_targets_list
-        remove_variable = eligible_only
-        remove_variable = targets_amount
-        save_temporary_scope_as = wc_ai_no_target
+        wc_ai_missing_target_effect = yes
     }
     else_if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_target } }
 }
@@ -2276,9 +2297,14 @@ ai_check_channeled_spells_effect = {
 
 # TODO_MAGIC_AI: Exceptions for Raise dead?
 
-# Plan once per attempt, before the school roll. Keep the winning rank and
-# barony together; no selection variables are touched if another spell wins.
+# Temporary scopes and lists can survive another attempt in the same event chain.
 wc_ai_plan_portal_effect = {
+    clear_saved_scope = wc_portal_best_destination
+    clear_saved_scope = wc_portal_best_target
+    clear_saved_scope = wc_portal_best_rank
+    clear_saved_scope = wc_portal_home
+    every_in_list = { list = wc_portal_returnees remove_from_list = wc_portal_returnees }
+    every_in_list = { list = wc_portal_forces remove_from_list = wc_portal_forces }
     save_temporary_scope_value_as = { name = wc_portal_best_score value = 0 }
     scope:initiator = { wc_ai_offer_travel_portal_effect = { SCORE = 200 } }
     if = {
