@@ -191,7 +191,8 @@ wc_run_ai_spell_attempt_effect = {
     }
     wc_ai_roll_spell_effect = yes
     if = {
-        limit = { exists = scope:wc_ai_unaffordable }
+        # A failed target search and an unaffordable rank share a single redraw.
+        limit = { OR = { exists = scope:wc_ai_unaffordable exists = scope:wc_ai_no_target } }
         # The draw already removed the spell. Never roll an empty pool or rebuild known_spells.
         if = {
             limit = {
@@ -209,6 +210,13 @@ wc_run_ai_spell_attempt_effect = {
                 }
             }
             clear_saved_scope = wc_ai_unaffordable
+            clear_saved_scope = wc_ai_no_target
+            if = {
+                limit = { wc_ai_tracing_trigger = yes }
+                clear_saved_scope = wc_trace_rank
+                clear_saved_scope = wc_trace_cost
+                clear_saved_scope = wc_trace_type
+            }
             clear_saved_scope = cur_spell
             remove_variable = current_spell_class
             remove_variable = current_spell_name
@@ -226,6 +234,11 @@ wc_run_ai_spell_attempt_effect = {
                 wc_ai_trace_record_effect = { RESULT = f_mana }
             }
             clear_saved_scope = wc_ai_unaffordable
+        }
+        else_if = {
+            limit = { exists = scope:wc_ai_no_target }
+            if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_target } }
+            clear_saved_scope = wc_ai_no_target
         }
     }
     if = {
@@ -1475,6 +1488,84 @@ wc_ai_select_spell_titles_effect = {
     }
 }
 
+# Only inspect characters after the AI has drawn an affordable Mania or Judgement.
+# Check the rare condition before diplomatic range and the usual target scoring.
+wc_ai_offer_mania_judgement_target_effect = {
+    if = {
+        limit = {
+            is_alive = yes
+            trigger_if = {
+                limit = { scope:cur_spell = flag:mania }
+                target_has_psych_illness_trigger = yes
+            }
+            trigger_else = {
+                has_any_secrets = yes
+                this != scope:caster
+                this != scope:initiator
+            }
+            NOT = { has_trait = ice_block }
+            save_temporary_scope_as = wc_ai_candidate
+            scope:caster = {
+                NOT = { is_target_in_variable_list = { name = recommended_targets_list target = scope:wc_ai_candidate } }
+                in_diplomatic_range_trigger = { target = scope:wc_ai_candidate }
+            }
+        }
+        scope:caster = { add_to_variable_list = { name = recommended_targets_list target = prev } }
+    }
+}
+
+wc_ai_collect_mania_judgement_targets_effect = {
+    clear_variable_list = recommended_targets_list
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    clear_saved_scope = spell_target
+    if = {
+        limit = { var:current_spell_name = flag:mania }
+        wc_ai_offer_mania_judgement_target_effect = yes
+        if = {
+            limit = { this != scope:initiator }
+            scope:initiator = { wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+        every_relation = { type = summoner wc_ai_offer_mania_judgement_target_effect = yes }
+        every_relation = { type = master wc_ai_offer_mania_judgement_target_effect = yes }
+        every_relation = { type = friend wc_ai_offer_mania_judgement_target_effect = yes }
+        every_relation = { type = lover wc_ai_offer_mania_judgement_target_effect = yes }
+        if = {
+            limit = { is_at_war = yes }
+            every_war_ally = { wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+        if = {
+            limit = { has_variable_list = recently_casted_on_by_helpful_targets }
+            every_in_list = { variable = recently_casted_on_by_helpful_targets wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+    }
+    else = {
+        every_relation = { type = rival wc_ai_offer_mania_judgement_target_effect = yes }
+        if = {
+            limit = { is_at_war = yes }
+            every_war_enemy = { wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+        if = {
+            limit = { has_variable_list = recently_casted_on_by_harmful_targets }
+            every_in_list = { variable = recently_casted_on_by_harmful_targets wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+    }
+    every_courtier = {
+        limit = { OR = { has_any_court_position = yes is_councillor = yes } }
+        wc_ai_offer_mania_judgement_target_effect = yes
+    }
+    every_close_family_member = { wc_ai_offer_mania_judgement_target_effect = yes }
+    every_liege_or_above = { wc_ai_offer_mania_judgement_target_effect = yes }
+    every_vassal = { wc_ai_offer_mania_judgement_target_effect = yes }
+    every_neighboring_top_liege_realm_owner = { wc_ai_offer_mania_judgement_target_effect = yes }
+
+    # Search the employer's court only if the usual groups yielded nobody.
+    if = {
+        limit = { NOT = { any_in_list = { variable = recommended_targets_list } } }
+        employer ?= { every_courtier = { wc_ai_offer_mania_judgement_target_effect = yes } }
+    }
+}
+
 wc_ai_select_non_army_target_effect = {
 
     scope:caster = { # Evaluating spell types here so that they don't have to be eveluated for every recommended target
@@ -1551,6 +1642,13 @@ wc_ai_select_non_army_target_effect = {
                 add_to_variable_list = { name = recommended_targets_list target = prev }
             }
         }
+    }
+    else_if = {
+        limit = {
+            scope:wc_ai_candidates_for ?= this
+            OR = { var:current_spell_name = flag:mania var:current_spell_name = flag:judgement }
+        }
+        wc_ai_collect_mania_judgement_targets_effect = yes
     }
     else = { get_recommended_targets_list = yes }
     get_targets_amount_effect = yes
@@ -1633,23 +1731,24 @@ wc_ai_select_non_army_target_effect = {
                 }
             }
         }
+    }
 
-        scope:caster = {
-            remove_variable = spell_is_harmful
-            remove_variable = spell_is_helpful
-            remove_variable = spell_is_ritual
+    # An empty search must not leak scoring flags into a second draw.
+    scope:caster = {
+        remove_variable = spell_is_harmful
+        remove_variable = spell_is_helpful
+        remove_variable = spell_is_ritual
 
-            remove_variable = magic_user_light
-            remove_variable = magic_user_shadow
-            remove_variable = magic_user_life
-            remove_variable = magic_user_death
-            remove_variable = magic_user_order
-            remove_variable = magic_user_disorder
-            remove_variable = magic_user_elemental_fire
-            remove_variable = magic_user_elemental_water
-            remove_variable = magic_user_elemental_earth
-            remove_variable = magic_user_elemental_air
-        }
+        remove_variable = magic_user_light
+        remove_variable = magic_user_shadow
+        remove_variable = magic_user_life
+        remove_variable = magic_user_death
+        remove_variable = magic_user_order
+        remove_variable = magic_user_disorder
+        remove_variable = magic_user_elemental_fire
+        remove_variable = magic_user_elemental_water
+        remove_variable = magic_user_elemental_earth
+        remove_variable = magic_user_elemental_air
     }
 }
 
@@ -1781,6 +1880,18 @@ select_target_ai_effect = { # Stage 6
             if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_selection_effect = yes }
         }
         set_secondary_variables_ai_effect = yes
+    }
+    else_if = {
+        limit = {
+            scope:wc_ai_candidates_for ?= this
+            OR = { var:current_spell_name = flag:mania var:current_spell_name = flag:judgement }
+        }
+        # A rejected score can leave spell_target set even without a recipient.
+        clear_saved_scope = spell_target
+        clear_variable_list = recommended_targets_list
+        remove_variable = eligible_only
+        remove_variable = targets_amount
+        save_temporary_scope_as = wc_ai_no_target
     }
     else_if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_target } }
 }
