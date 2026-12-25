@@ -5094,6 +5094,40 @@ wc_release_channel_cost_effect = {
     }
 }
 
+# Recipient scope, prev is the paying caster. One link can cover several spells.
+wc_link_channel_caster_effect = {
+    if = {
+        limit = {
+            is_alive = yes
+            NOT = { is_target_in_variable_list = { name = being_channelled_by target = prev } }
+        }
+        add_to_variable_list = { name = being_channelled_by target = prev }
+    }
+}
+
+# Detach the channel (or its departing member) before checking remaining links.
+wc_unlink_channel_caster_effect = {
+    if = {
+        limit = {
+            is_alive = yes
+            is_target_in_variable_list = { name = being_channelled_by target = prev }
+        }
+        save_temporary_scope_as = wc_channel_link_target
+        if = {
+            limit = {
+                prev = { wc_has_channel_to_link_target_trigger = no }
+            }
+            # Older saves may contain more than one entry for the same caster.
+            while = {
+                limit = { is_target_in_variable_list = { name = being_channelled_by target = prev } }
+                remove_list_variable = { name = being_channelled_by target = prev }
+            }
+        }
+        clear_saved_scope = wc_remaining_channel
+        clear_saved_scope = wc_channel_link_target
+    }
+}
+
 cancel_channeling_spell_effect = {
     if = {
         limit = { already_channeling_spell_trigger = { SPELL = flag:$SPELL$ } }
@@ -5111,16 +5145,10 @@ cancel_channeling_spell_effect = {
             clear_saved_scope = cancel
         }
 
-        var:$SPELL$_recipient ?= {
-            if = {
-                limit = { is_alive = yes }
-                remove_list_variable = { name = being_channelled_by target = prev }
-            }
-        }
+        var:$SPELL$_recipient ?= { wc_unlink_channel_caster_effect = yes }
         every_in_list = {
             variable = $SPELL$_targets_list
-            limit = { is_alive = yes }
-            remove_list_variable = { name = being_channelled_by target = prev }
+            wc_unlink_channel_caster_effect = yes
         }
         wc_clear_spell_payload_effect = { SPELL = $SPELL$ }
         if = { limit = { $RANK$ = 2 } } # error suppression
@@ -5180,7 +5208,7 @@ save_spell_channel_variables = {
                         NOT = { is_target_in_variable_list = { name = power_word_barrier_targets_list target = scope:wc_barrier_member } }
                     }
                     add_to_variable_list = { name = power_word_barrier_targets_list target = scope:wc_barrier_member }
-                    scope:wc_barrier_member = { add_to_variable_list = { name = being_channelled_by target = prev } }
+                    scope:wc_barrier_member = { wc_link_channel_caster_effect = yes }
                 }
             }
         }
@@ -5192,12 +5220,7 @@ save_spell_channel_variables = {
     }
     else = {
         add_to_variable_list = { name = current_spells_channeling target = flag:$SPELL$ }
-        var:$SPELL$_recipient ?= {
-            if = {
-                limit = { is_alive = yes }
-                add_to_variable_list = { name = being_channelled_by target = prev }
-            }
-        }
+        var:$SPELL$_recipient ?= { wc_link_channel_caster_effect = yes }
     }
 } 
 
@@ -5205,10 +5228,7 @@ cancel_spell_with_recipient_effect = {
     if = {
         limit = {
             already_channeling_spell_trigger = { SPELL = flag:$SPELL$ }
-            OR = {
-                var:$SPELL$_recipient ?= scope:wc_lost_channel_target
-                any_in_list = { variable = $SPELL$_targets_list this = scope:wc_lost_channel_target }
-            }
+            wc_channel_includes_target_trigger = { SPELL = $SPELL$ TARGET = scope:wc_lost_channel_target }
         }
         set_variable = { name = channeled_cast value = flag:$SPELL$ }
         send_interface_message = {
