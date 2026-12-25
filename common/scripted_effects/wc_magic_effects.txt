@@ -1483,6 +1483,36 @@ spell_cast_effect_elemental = {
     spell_cast_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
 }
 
+# Collect losses before changing the list being traversed. A later tick only
+# considers the survivors, with the original rank, payment and progress.
+wc_filter_cast_group_effect = {
+    every_in_list = {
+        variable = $SPELL$_targets_list
+        limit = { NOT = { wc_cast_group_member_valid_trigger = { SPELL = $SPELL$ KIND = $KIND$ } } }
+        add_to_local_variable_list = { name = wc_lost_cast_targets target = this }
+    }
+    every_in_local_list = {
+        variable = wc_lost_cast_targets
+        save_temporary_scope_as = wc_competition_target
+        scope:real_caster = {
+            remove_list_variable = { name = $SPELL$_targets_list target = scope:wc_competition_target }
+            if = {
+                limit = { var:casted_spell ?= flag:$SPELL$ has_variable_list = casted_targets_list }
+                remove_list_variable = { name = casted_targets_list target = scope:wc_competition_target }
+            }
+            # Another spell by this caster may still need the same link.
+            if = {
+                limit = {
+                    is_target_in_variable_list = { name = wc_pending_$KIND$_targets target = scope:wc_competition_target }
+                    NOT = { wc_casting_at_candidate_trigger = { COMPETING = no } }
+                }
+                scope:wc_competition_target = { wc_unlink_incoming_caster_effect = { KIND = $KIND$ } }
+            }
+        }
+    }
+    clear_local_variable_list = wc_lost_cast_targets
+}
+
 add_spell_progression_effect = {
     # Only rebuild roles when an intermediate validity check needs them.
     clear_saved_scope = wc_ai_army_side
@@ -1509,6 +1539,18 @@ add_spell_progression_effect = {
                 wc_ai_army_target_type_trigger = { TYPE = var:$SPELL$_target_type }
             }
             wc_ai_resolve_army_side_effect = yes
+        }
+    }
+
+    if = {
+        limit = { has_variable = $SPELL$_progress has_variable_list = $SPELL$_targets_list }
+        if = {
+            limit = { var:$SPELL$_target_type ?= flag:character_list }
+            wc_filter_cast_group_effect = { SPELL = $SPELL$ KIND = character }
+        }
+        else_if = {
+            limit = { var:$SPELL$_target_type ?= flag:title_list }
+            wc_filter_cast_group_effect = { SPELL = $SPELL$ KIND = title }
         }
     }
 
@@ -2295,6 +2337,15 @@ wc_prune_incoming_casts_effect = {
     wc_prune_cast_targets_effect = { KIND = army }
 }
 
+# Target scope, prev is the caster. Dead characters cannot store variables.
+wc_unlink_incoming_caster_effect = {
+    if = {
+        limit = { trigger_if = { limit = { flag:$KIND$ = flag:character } is_alive = yes } }
+        remove_list_variable = { name = wc_incoming_casters target = prev }
+    }
+    prev = { remove_list_variable = { name = wc_pending_$KIND$_targets target = prev } }
+}
+
 wc_prune_cast_targets_effect = {
     every_in_list = {
         variable = wc_pending_$KIND$_targets
@@ -2307,11 +2358,7 @@ wc_prune_cast_targets_effect = {
                 }
             }
         }
-        if = {
-            limit = { trigger_if = { limit = { flag:$KIND$ = flag:character } is_alive = yes } }
-            remove_list_variable = { name = wc_incoming_casters target = prev }
-        }
-        prev = { remove_list_variable = { name = wc_pending_$KIND$_targets target = prev } }
+        wc_unlink_incoming_caster_effect = { KIND = $KIND$ }
     }
 }
 
