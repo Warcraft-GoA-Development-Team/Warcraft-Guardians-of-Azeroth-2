@@ -98,71 +98,82 @@ get_spell_class_event_effect = {
     }
 }
 
-cast_spell_event_single_character_effect = {
-    wc_set_spell_roles_effect = { INITIATOR = this CASTER = this CONTROLLER = this MODE = event_cast }
-    set_variable = { name = real_caster value = this }
-    # set_variable = { # Already set
-    #     name = current_spell_class
-    #     value = flag:$CLASS$
-    # }
-    set_variable = {
-        name = current_spell_name
-        value = $SPELL$
+# Character, title, army and flag selections are scopes. Keep the numeric rank separate.
+wc_suspend_book_scope_effect = {
+    clear_saved_scope = wc_book_$KEY$
+    var:$KEY$ ?= {
+        save_temporary_scope_as = wc_book_$KEY$
     }
-    set_variable = {
-        name = current_spell_rank
-        value = $RANK$
+    remove_variable = $KEY$
+}
+
+wc_restore_book_scope_effect = {
+    if = {
+        limit = { exists = scope:wc_book_$KEY$ }
+        set_variable = { name = $KEY$ value = scope:wc_book_$KEY$ }
+        clear_saved_scope = wc_book_$KEY$
     }
-    set_variable = {
-        name = spell_recipient
-        value = $TARGET$
-    }
+    else = { remove_variable = $KEY$ }
+}
+
+# The normal launch snapshots spell_recipient as <spell>_recipient before returning.
+# Keep any open book, including a pending secondary choice, intact across that call.
+wc_launch_event_character_spell_effect = {
+    clear_saved_scope = wc_event_recipient
+    $TARGET$ ?= { save_temporary_scope_as = wc_event_recipient }
     if = {
         limit = {
-            exists = var:current_spell_name
-            wc_spell_start_allowed_trigger = { SPELL = var:current_spell_name }
+            exists = scope:wc_event_recipient
+            wc_spell_start_allowed_trigger = { SPELL = $SPELL$ }
         }
-        set_spell_target_type_effect = yes 
-        execute_scoped_spell_effect = {
-            EFFECT = spell_cast_effect
-            SPELL = var:current_spell_name
+        wc_set_spell_roles_effect = { INITIATOR = this CASTER = this CONTROLLER = this MODE = event_cast }
+        wc_suspend_book_scope_effect = { KEY = current_spell_name }
+        wc_suspend_book_scope_effect = { KEY = current_spell_class }
+        wc_suspend_book_scope_effect = { KEY = current_target_type }
+        wc_suspend_book_scope_effect = { KEY = spell_recipient }
+        wc_suspend_book_scope_effect = { KEY = original_recipient }
+        wc_suspend_book_scope_effect = { KEY = elemental_type }
+        wc_suspend_book_scope_effect = { KEY = current_secondary_interaction_target }
+        clear_saved_scope = wc_book_rank
+        if = {
+            limit = { has_variable = current_spell_rank }
+            save_temporary_scope_value_as = { name = wc_book_rank value = var:current_spell_rank }
         }
+
+        get_spell_class_event_effect = { SPELL = $SPELL$ }
+        set_variable = { name = current_spell_name value = $SPELL$ }
+        set_variable = { name = current_spell_rank value = $RANK$ }
+        set_variable = { name = current_target_type value = flag:character }
+        set_variable = { name = spell_recipient value = scope:wc_event_recipient }
+        if = {
+            limit = { NOT = { $ELEMENT$ = flag:none } }
+            set_variable = { name = elemental_type value = $ELEMENT$ }
+        }
+        wc_dispatch_spell_effect = { SPELL = $SPELL$ EFFECT = spell_cast_effect RANK = $RANK$ }
+
+        wc_restore_book_scope_effect = { KEY = current_spell_name }
+        wc_restore_book_scope_effect = { KEY = current_spell_class }
+        wc_restore_book_scope_effect = { KEY = current_target_type }
+        wc_restore_book_scope_effect = { KEY = spell_recipient }
+        wc_restore_book_scope_effect = { KEY = original_recipient }
+        wc_restore_book_scope_effect = { KEY = elemental_type }
+        wc_restore_book_scope_effect = { KEY = current_secondary_interaction_target }
+        if = {
+            limit = { exists = scope:wc_book_rank }
+            set_variable = { name = current_spell_rank value = scope:wc_book_rank }
+            clear_saved_scope = wc_book_rank
+        }
+        else = { remove_variable = current_spell_rank }
     }
-    #remove_magic_variables = yes
+    clear_saved_scope = wc_event_recipient
+}
+
+cast_spell_event_single_character_effect = {
+    wc_launch_event_character_spell_effect = { SPELL = $SPELL$ RANK = $RANK$ TARGET = $TARGET$ ELEMENT = flag:none }
 }
 
 cast_spell_event_single_character_effect_elemental = {
-    wc_set_spell_roles_effect = { INITIATOR = this CASTER = this CONTROLLER = this MODE = event_cast }
-    set_variable = { name = real_caster value = this }
-    set_variable = {
-        name = elemental_type
-        value = $ELEMENTAL_TYPE$
-    }
-    # set_variable = {
-    #     name = current_spell_class
-    #     value = flag:$CLASS$
-    # }
-    set_variable = {
-        name = current_spell_name
-        value = flag:$SPELL$
-    }
-    set_variable = {
-        name = current_spell_rank
-        value = $RANK$
-    }
-    set_variable = {
-        name = spell_recipient
-        value = $TARGET$
-    }
-    set_spell_target_type_effect = yes 
-    if = {
-        limit = { wc_spell_start_allowed_trigger = { SPELL = var:current_spell_name } }
-        execute_scoped_spell_effect = {
-            EFFECT = spell_cast_effect
-            SPELL = var:current_spell_name
-        }
-    }
-    remove_magic_variables = yes
+    wc_launch_event_character_spell_effect = { SPELL = flag:$SPELL$ RANK = $RANK$ TARGET = $TARGET$ ELEMENT = $ELEMENTAL_TYPE$ }
 }
 
 wc_health_events_get_helpful_spell_effect = {
@@ -198,7 +209,6 @@ wc_health_events_cast_helpful_spell_effect = {
             }
         }
         var:helpful_spell = { save_scope_as = helpful_spell }
-        get_spell_class_event_effect = { SPELL = scope:helpful_spell }
         if = {
             limit = {
                 OR = {
