@@ -168,6 +168,17 @@ cast_subjugate_effect = {
                 }
                 set_relation_master = scope:real_caster
             }
+            if = {
+                limit = {
+                    NOT = { exists = scope:wc_preview_caster }
+                    scope:real_caster.var:casted_spell ?= flag:subjugate
+                    scope:real_caster.var:subjugate_recipient ?= this
+                    is_alive = yes
+                    NOT = { this = scope:real_caster }
+                    has_relation_master = scope:real_caster
+                }
+                save_temporary_scope_value_as = { name = wc_installed_channel value = flag:subjugate }
+            }
         }
     }
     else = {
@@ -318,7 +329,6 @@ wc_ai_choose_summoned_demon_effect = {
 
 # Only the owner holds the demon, its bonus and its saved identity.
 wc_materialize_demon_effect = {
-    add_character_modifier = wc_$KIND$_summon_modifier
     if = {
         limit = {
             exists = var:wc_dismissed_$KIND$
@@ -340,9 +350,12 @@ wc_materialize_demon_effect = {
             var:$KIND$_summon = { is_alive = no }
         }
         var:$KIND$_summon = { save_scope_as = dismissed_demon }
+        clear_saved_scope = resurrected_character
         wc_resurrect_CHARACTER_with_STATUS_effect = { CHARACTER = scope:dismissed_demon STATUS = alive }
-        scope:resurrected_character = { save_scope_as = demon }
-        scope:dismissed_demon = { make_unprunable = no }
+        scope:resurrected_character ?= {
+            save_scope_as = demon
+            scope:dismissed_demon = { make_unprunable = no }
+        }
     }
     else = {
         create_character = {
@@ -352,8 +365,42 @@ wc_materialize_demon_effect = {
             save_scope_as = demon
         }
     }
-    remove_variable = wc_dismissed_$KIND$
-    remove_variable = $KIND$_summon
+    # Do not consume the saved identity or grant a bonus until the bond exists.
+    scope:demon ?= {
+        if = {
+            limit = { wc_spell_participant_present_trigger = yes }
+            set_relation_summoner = scope:wc_demon_summoner
+        }
+    }
+    if = {
+        limit = {
+            exists = scope:demon
+            scope:demon = {
+                wc_spell_participant_present_trigger = yes
+                has_relation_summoner = scope:wc_demon_summoner
+            }
+        }
+        remove_variable = wc_dismissed_$KIND$
+        remove_variable = $KIND$_summon
+        add_character_modifier = wc_$KIND$_summon_modifier
+        save_temporary_scope_value_as = { name = wc_installed_channel value = flag:summon_demon }
+    }
+    else = {
+        # Keep a failed materialization available for the next attempt.
+        if = {
+            limit = { exists = scope:demon scope:demon = { is_alive = yes } }
+            set_variable = { name = wc_dismissed_$KIND$ value = scope:demon }
+            scope:demon = {
+                add_character_flag = dispelled
+                if = {
+                    limit = { NOT = { has_trait = in_twisting_nether } }
+                    add_trait = in_twisting_nether
+                }
+                wc_refresh_spellcaster_effect = yes
+            }
+        }
+        clear_saved_scope = demon
+    }
 }
 
 # Called on the employer, including during preparation of a commissioned summon.
@@ -404,25 +451,25 @@ cast_summon_demon_effect = {
 
         if = {
             limit = {
+                NOT = { exists = scope:wc_preview_caster }
+                var:casted_spell ?= flag:summon_demon
+                has_variable = summon_demon_cost
                 has_variable = summoning_demon
+                wc_spell_participant_present_trigger = yes
+                has_summoned_demon_trigger = no
                 trigger_if = {
                     limit = { wc_spell_is_order_trigger = { SPELL = summon_demon } }
-                    var:summon_demon_initiator ?= { wc_spell_participant_present_trigger = yes }
+                    exists = var:summon_demon_initiator
                     var:summon_demon_initiator.var:wc_summon_caster ?= this
-                }
-            }
-            if = {
-                limit = {
-                    has_focus = disorder_magic_focus_3
-                }
-                if = {
-                    limit = {
-                        realm_law_use_dark_frenzy_trigger = yes
+                    wc_serves_summon_owner_trigger = { OWNER = var:summon_demon_initiator }
+                    var:summon_demon_initiator = {
+                        wc_spell_participant_present_trigger = yes
+                        has_summoned_demon_trigger = no
                     }
-                    change_dark_frenzy_effect = { VALUE = minor_dark_frenzy_gain }
                 }
-				add_dread = minor_dread_gain
+                trigger_else = { NOT = { has_variable = wc_summon_caster } }
             }
+            clear_saved_scope = demon
             if = {
                 limit = { wc_spell_is_order_trigger = { SPELL = summon_demon } }
                 var:summon_demon_initiator = { save_scope_as = wc_demon_summoner }
@@ -434,7 +481,7 @@ cast_summon_demon_effect = {
                 flag:imp = {
                     scope:wc_demon_summoner = { wc_materialize_demon_effect = { KIND = imp } }
                     hidden_effect = {
-                        scope:demon = {
+                        scope:demon ?= {
                             wc_learn_spell_effect = { SPELL = firebolt }
                             wc_learn_spell_effect = { SPELL = singe_magic }
                         }
@@ -443,7 +490,7 @@ cast_summon_demon_effect = {
                 flag:voidwalker = {
                     scope:wc_demon_summoner = { wc_materialize_demon_effect = { KIND = voidwalker } }
                     hidden_effect = {
-                        scope:demon = {
+                        scope:demon ?= {
                             wc_learn_spell_effect = { SPELL = shadow_bulwark }
                             wc_learn_spell_effect = { SPELL = dark_presence }
                         }
@@ -452,7 +499,7 @@ cast_summon_demon_effect = {
                 flag:sayaad = {
                     scope:wc_demon_summoner = { wc_materialize_demon_effect = { KIND = sayaad } }
                     hidden_effect = {
-                        scope:demon = {
+                        scope:demon ?= {
                             wc_learn_spell_effect = { SPELL = seduction }
                         }
                     }
@@ -460,7 +507,7 @@ cast_summon_demon_effect = {
                 flag:shivarra = {
                     scope:wc_demon_summoner = { wc_materialize_demon_effect = { KIND = shivarra } }
                     hidden_effect = {
-                        scope:demon = {
+                        scope:demon ?= {
                             wc_learn_spell_effect = { SPELL = mesmerize }
                         }
                     }
@@ -468,7 +515,7 @@ cast_summon_demon_effect = {
                 flag:observer = {
                     scope:wc_demon_summoner = { wc_materialize_demon_effect = { KIND = observer } }
                     hidden_effect = {
-                        scope:demon = {
+                        scope:demon ?= {
                             wc_learn_spell_effect = { SPELL = clone_magic }
                         }
                     }
@@ -476,58 +523,69 @@ cast_summon_demon_effect = {
                 flag:eredruin = {
                     scope:wc_demon_summoner = { wc_materialize_demon_effect = { KIND = eredruin } }
                     hidden_effect = {
-                        scope:demon = {
+                        scope:demon ?= {
                             wc_learn_spell_effect = { SPELL = doom_strike }
                         }
                     }
                 }
             }
 
-            scope:demon = {
-                set_relation_summoner = scope:wc_demon_summoner
-            }
-
-            if = {
-                limit = {
-                    scope:demon = {
-                        NOT = { has_trait = user_of_disorder_magic_3 }
-                    }
-                    has_perk = disorder_magic_tree_3_perk_7
-                }
-                scope:demon = {
-                    set_variable = {
-                        name = wc_disorder_magic_lifestyle_additional_perks_variable
-                        value = wc_perks_needed_for_level_3_magic_trait_value
-                    }
-                    add_perks_in_nonelemental_MAGIC_lifestyle_effect = {
-                        MAGIC = disorder
-                    }
-                    remove_variable = wc_disorder_magic_lifestyle_additional_perks_variable
-                }
-            }
-
-            if = {
-                limit = {
-                    has_perk = disorder_magic_tree_3_perk_8
-                    scope:demon = {
-                        NOT = { has_character_flag = disorder_magic_tree_3_perk_8_proc }
-                    }
-                }
-                scope:demon = {
-                    add_character_flag = disorder_magic_tree_3_perk_8_proc
-                    wc_change_amount_mp_effect = {
-                        VALUE = 10
-                        CHANGE = add
-                    }
-                }
-            }
-
-            # A returning summon may already know every granted spell.
-            scope:demon = { wc_refresh_spellcaster_effect = yes }
             remove_variable = summoning_demon
-            scope:wc_demon_summoner = {
-                wc_sync_summon_court_effect = yes
-                trigger_event = { on_action = wc_summon_demon_pulse months = 1 }
+            if = {
+                limit = { scope:wc_installed_channel ?= flag:summon_demon }
+                if = {
+                    limit = {
+                        has_focus = disorder_magic_focus_3
+                    }
+                    if = {
+                        limit = {
+                            realm_law_use_dark_frenzy_trigger = yes
+                        }
+                        change_dark_frenzy_effect = { VALUE = minor_dark_frenzy_gain }
+                    }
+                    add_dread = minor_dread_gain
+                }
+                if = {
+                    limit = {
+                        scope:demon = {
+                            NOT = { has_trait = user_of_disorder_magic_3 }
+                        }
+                        has_perk = disorder_magic_tree_3_perk_7
+                    }
+                    scope:demon = {
+                        set_variable = {
+                            name = wc_disorder_magic_lifestyle_additional_perks_variable
+                            value = wc_perks_needed_for_level_3_magic_trait_value
+                        }
+                        add_perks_in_nonelemental_MAGIC_lifestyle_effect = {
+                            MAGIC = disorder
+                        }
+                        remove_variable = wc_disorder_magic_lifestyle_additional_perks_variable
+                    }
+                }
+
+                if = {
+                    limit = {
+                        has_perk = disorder_magic_tree_3_perk_8
+                        scope:demon = {
+                            NOT = { has_character_flag = disorder_magic_tree_3_perk_8_proc }
+                        }
+                    }
+                    scope:demon = {
+                        add_character_flag = disorder_magic_tree_3_perk_8_proc
+                        wc_change_amount_mp_effect = {
+                            VALUE = 10
+                            CHANGE = add
+                        }
+                    }
+                }
+
+                # A returning summon may already know every granted spell.
+                scope:demon = { wc_refresh_spellcaster_effect = yes }
+                scope:wc_demon_summoner = {
+                    wc_sync_summon_court_effect = yes
+                    trigger_event = { on_action = wc_summon_demon_pulse months = 1 }
+                }
             }
         }
     }
