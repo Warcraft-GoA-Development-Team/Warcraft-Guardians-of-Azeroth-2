@@ -3434,6 +3434,36 @@ wc_on_spell_cast_finish_effect = {
     }
 }
 
+# Rebuke and summon cleanup can cancel another mage's cast.
+# The interrupted cast installs its own roles, including flags and optional scopes.
+wc_save_cancel_context_effect = {
+    scope:spell ?= { save_temporary_scope_as = wc_$PATH$_outer_spell }
+    scope:caster ?= { save_temporary_scope_as = wc_$PATH$_outer_caster }
+    scope:real_caster ?= { save_temporary_scope_as = wc_$PATH$_outer_real_caster }
+    scope:initiator ?= { save_temporary_scope_as = wc_$PATH$_outer_initiator }
+    scope:controller ?= { save_temporary_scope_as = wc_$PATH$_outer_controller }
+    scope:wc_cast_mode ?= { save_temporary_scope_as = wc_$PATH$_outer_wc_cast_mode }
+    scope:wc_ai_army_side ?= { save_temporary_scope_as = wc_$PATH$_outer_wc_ai_army_side }
+}
+
+wc_restore_cancel_scope_effect = {
+    clear_saved_scope = $KEY$
+    scope:wc_$PATH$_outer_$KEY$ ?= {
+        save_scope_as = $KEY$
+        clear_saved_scope = wc_$PATH$_outer_$KEY$
+    }
+}
+
+wc_restore_cancel_context_effect = {
+    wc_restore_cancel_scope_effect = { PATH = $PATH$ KEY = spell }
+    wc_restore_cancel_scope_effect = { PATH = $PATH$ KEY = caster }
+    wc_restore_cancel_scope_effect = { PATH = $PATH$ KEY = real_caster }
+    wc_restore_cancel_scope_effect = { PATH = $PATH$ KEY = initiator }
+    wc_restore_cancel_scope_effect = { PATH = $PATH$ KEY = controller }
+    wc_restore_cancel_scope_effect = { PATH = $PATH$ KEY = wc_cast_mode }
+    wc_restore_cancel_scope_effect = { PATH = $PATH$ KEY = wc_ai_army_side }
+}
+
 # A channel may already have ended as a side effect of another cancellation.
 cancel_cast_effect = {
     if = {
@@ -3489,13 +3519,14 @@ wc_cancel_tracked_spell_effect = {
         }
         every_in_list = {
             variable = $SPELL$_targets_list
-            save_scope_as = new_target
+            save_temporary_scope_as = wc_cancelled_target
             prev = {
                 add_to_variable_list = {
                     name = cancelled_targets_list
-                    target = scope:new_target
+                    target = scope:wc_cancelled_target
                 }
             }
+            clear_saved_scope = wc_cancelled_target
         }
     }
 
@@ -4935,9 +4966,16 @@ cancel_channeling_spell_effect = {
         # Removing Bear Form can stop Ironbark during the same iteration.
         remove_list_variable = { name = current_spells_channeling target = flag:$SPELL$ }
         wc_release_channel_cost_effect = { SPELL = $SPELL$ }
-        save_scope_value_as = { name = cancel value = yes }
-        cast_$SPELL$_effect = yes
-        clear_saved_scope = cancel
+        # Druid Forms can stop Ironbark here. Only the outer call owns the marker.
+        if = {
+            limit = { exists = scope:cancel }
+            cast_$SPELL$_effect = yes
+        }
+        else = {
+            save_scope_value_as = { name = cancel value = yes }
+            cast_$SPELL$_effect = yes
+            clear_saved_scope = cancel
+        }
 
         var:$SPELL$_recipient ?= {
             if = {
@@ -5004,8 +5042,8 @@ cancel_spell_with_recipient_effect = {
         limit = {
             already_channeling_spell_trigger = { SPELL = flag:$SPELL$ }
             OR = {
-                var:$SPELL$_recipient ?= scope:dead_recipient
-                any_in_list = { variable = $SPELL$_targets_list this = scope:dead_recipient }
+                var:$SPELL$_recipient ?= scope:wc_lost_channel_target
+                any_in_list = { variable = $SPELL$_targets_list this = scope:wc_lost_channel_target }
             }
         }
         set_variable = { name = channeled_cast value = flag:$SPELL$ }
@@ -5032,24 +5070,25 @@ stop_spell_channeling_effect = {
                 count >= 1 
             }
         }
-        save_scope_as = dead_recipient
+        save_temporary_scope_as = wc_lost_channel_target
         every_in_list = {
             variable = being_channelled_by
-            limit = {
-                is_alive = yes
-            }
-            save_scope_as = caster
+            limit = { is_alive = yes }
             every_in_list = {
                 variable = current_spells_channeling
-                save_scope_as = this_spell
-                scope:caster = {
-                    wc_dispatch_active_spell_effect = {
-                        SPELL = scope:this_spell
+                save_temporary_scope_as = wc_lost_target_channel
+                # prev is the channel owner. Leave the enclosing spell's caster intact.
+                prev = {
+                    wc_dispatch_spell_effect = {
+                        SPELL = scope:wc_lost_target_channel
                         EFFECT = cancel_spell_with_recipient_effect
+                        RANK = 0
                     }
                 }
+                clear_saved_scope = wc_lost_target_channel
             }
         }
+        clear_saved_scope = wc_lost_channel_target
     }
 }
 wc_spell_title_destruction_effect = {
@@ -5065,11 +5104,9 @@ cancel_channeled_spells_effect = {
 
 wc_stop_unaffordable_channels_effect = {
     # Mana may be spent by a courtier or drained from a target other than root.
-    clear_saved_scope = wc_caster_before_channel_stop
-    scope:real_caster ?= { save_scope_as = wc_caster_before_channel_stop }
     every_in_list = {
         variable = current_spells_channeling
-        save_scope_as = wc_channel_to_stop
+        save_temporary_scope_as = wc_channel_to_stop
         prev = {
             if = {
                 limit = { already_channeling_spell_trigger = { SPELL = scope:wc_channel_to_stop } }
@@ -5077,7 +5114,8 @@ wc_stop_unaffordable_channels_effect = {
                 send_interface_message = {
                     title = wc_channeled_spell_invalid
                     custom_tooltip = wc_channeled_spell_no_mana_tt
-                    wc_dispatch_active_spell_effect = {
+                    wc_dispatch_spell_effect = {
+                        RANK = 0
                         SPELL = scope:wc_channel_to_stop
                         EFFECT = cancel_channeling_spell_effect
                     }
@@ -5086,10 +5124,7 @@ wc_stop_unaffordable_channels_effect = {
             }
         }
     }
-    # The spell dispatcher changes real_caster. Restore the enclosing cast.
-    clear_saved_scope = real_caster
-    scope:wc_caster_before_channel_stop ?= { save_scope_as = real_caster }
-    clear_saved_scope = wc_caster_before_channel_stop
+    clear_saved_scope = wc_channel_to_stop
 }
 
 # Resolve rank and patient together on the caster. An open spellbook must
