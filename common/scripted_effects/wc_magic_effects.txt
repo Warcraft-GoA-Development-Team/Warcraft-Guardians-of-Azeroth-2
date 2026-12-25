@@ -2466,10 +2466,122 @@ wc_stop_tracking_seduction_effect = {
     }
 }
 
+# Called on the departing caster. Never cancel a channel through a stale cast entry.
+wc_stop_departing_cast_effect = {
+    if = {
+        limit = { is_casting_spell_trigger = { SPELL = flag:$SPELL$ } }
+        if = {
+            limit = {
+                has_variable = $SPELL$_progress
+                NOT = { already_channeling_spell_trigger = { SPELL = flag:$SPELL$ } }
+            }
+            cancel_cast_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
+        }
+        else = {
+            remove_list_variable = { name = current_spells_casting target = flag:$SPELL$ }
+            remove_variable = $SPELL$_elemental_favour_change
+        }
+    }
+}
+
+wc_stop_departing_cast_effect_elemental = {
+    wc_stop_departing_cast_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
+}
+
+# The owner may be a client of another mage as well as a caster.
+# Snapshot only on departure. Cancellation can close a second spell (Bear Form).
+wc_stop_departing_spells_effect = {
+    if = {
+        limit = { has_variable_list = current_spells_casting }
+        wc_save_cancel_context_effect = { PATH = departure }
+        every_in_list = {
+            variable = current_spells_casting
+            add_to_local_variable_list = { name = wc_departing_casts target = this }
+        }
+        every_in_local_list = {
+            variable = wc_departing_casts
+            save_temporary_scope_as = wc_departing_spell
+            prev = {
+                wc_dispatch_spell_effect = {
+                    SPELL = scope:wc_departing_spell EFFECT = wc_stop_departing_cast_effect RANK = 0
+                }
+            }
+        }
+        clear_local_variable_list = wc_departing_casts
+        wc_prune_incoming_casts_effect = yes
+        wc_restore_cancel_context_effect = { PATH = departure }
+    }
+    if = {
+        limit = { has_variable_list = current_spells_channeling }
+        every_in_list = {
+            variable = current_spells_channeling
+            add_to_local_variable_list = { name = wc_departing_channels target = this }
+        }
+        every_in_local_list = {
+            variable = wc_departing_channels
+            save_temporary_scope_as = wc_departing_spell
+            prev = {
+                if = {
+                    limit = { already_channeling_spell_trigger = { SPELL = scope:wc_departing_spell } }
+                    wc_dispatch_spell_effect = {
+                        SPELL = scope:wc_departing_spell EFFECT = cancel_channeling_spell_effect RANK = 0
+                    }
+                }
+            }
+        }
+        clear_local_variable_list = wc_departing_channels
+    }
+    clear_saved_scope = wc_departing_spell
+}
+
+# Character scope, including when root is a different participant in a relation.
+# A live absentee keeps any scheduled tick. Only that callback owns its loop flag.
+wc_stop_all_spell_activity_effect = {
+    wc_unregister_spellcaster_effect = yes
+    if = {
+        # A late notification can still reach live casters, but must not write
+        # cancellation state or issue refunds on a dead character.
+        limit = { is_alive = no }
+        stop_spell_channeling_effect = yes
+    }
+    else_if = {
+        limit = {
+            NOT = { has_variable = wc_spell_stop_reason }
+            OR = {
+                has_variable_list = current_spells_casting
+                has_variable_list = current_spells_channeling
+                has_variable_list = being_channelled_by
+                has_variable = wc_summon_caster
+                has_variable = summon_demon_initiator
+            }
+        }
+        set_variable = { name = wc_spell_stop_reason value = flag:$REASON$ }
+        if = {
+            limit = { has_variable = wc_summon_caster }
+            wc_end_summon_order_effect = yes
+        }
+        wc_stop_departing_spells_effect = yes
+        # A stale order may no longer be present in either active list.
+        if = {
+            limit = {
+                exists = var:summon_demon_initiator
+                NOT = { var:casted_spell ?= flag:summon_demon }
+                var:summon_demon_initiator.var:wc_summon_caster ?= this
+            }
+            wc_release_channel_cost_effect = { SPELL = summon_demon }
+            wc_clear_spell_preparation_effect = { SPELL = summon_demon }
+            wc_clear_spell_payload_effect = { SPELL = summon_demon }
+            remove_variable = summon_demon_upfront_cost
+        }
+        stop_spell_channeling_effect = yes
+        remove_variable = wc_spell_stop_reason
+    }
+}
+
 wc_spell_death_maintenence_effect = {
     if = { limit = { has_variable_list = wc_ai_trace_casts } wc_ai_trace_death_effect = yes }
-    # on_death runs before the dying character loses access to variables.
-    wc_unregister_spellcaster_effect = yes
+    # Keep the existing on_death hook. Finish bonds before releasing dormant summons.
+    wc_stop_all_spell_activity_effect = { REASON = death }
     if = {
         limit = { has_variable = wc_evolution_master }
         wc_ascension_unregister_effect = yes
@@ -2499,11 +2611,6 @@ wc_spell_death_maintenence_effect = {
         }
         clear_variable_list = backdraft_observer_list
     }
-    if = {
-        limit = { has_variable = wc_summon_caster }
-        wc_end_summon_order_effect = yes
-    }
-    var:summon_demon_initiator ?= { wc_end_summon_order_effect = yes }
     set_variable = {
         name = on_death_maint
         value = yes
@@ -2547,19 +2654,12 @@ wc_spell_death_maintenence_effect = {
         }
     }
 
-    # Resolve a personal channel before releasing the owner's dormant summons.
-    # Commissioned channels were already stopped above on the paying mage.
-    if = {
-        limit = { already_channeling_spell_trigger = { SPELL = flag:summon_demon } }
-        cancel_channeling_spell_effect = { SPELL = summon_demon RANK = 0 TYPE = disorder }
-    }
     wc_release_dismissed_demon_effect = { KIND = imp }
     wc_release_dismissed_demon_effect = { KIND = voidwalker }
     wc_release_dismissed_demon_effect = { KIND = sayaad }
     wc_release_dismissed_demon_effect = { KIND = shivarra }
     wc_release_dismissed_demon_effect = { KIND = observer }
     wc_release_dismissed_demon_effect = { KIND = eredruin }
-    stop_spell_channeling_effect = yes
 }
 
 
@@ -3769,15 +3869,17 @@ wc_cancel_tracked_spell_effect = {
             set_variable = { name = cancelled_cost value = var:$SPELL$_cost }
         }
         if = {
-            limit = { var:cancelled_cost > 0 }
+            limit = { var:cancelled_cost > 0 NOT = { var:wc_spell_stop_reason ?= flag:death } }
             wc_change_mana_by_value_effect = { CHANGE = add VALUE = cancelled_spell_cost_value }
         }
     }
 
     if = {
-        limit = {
-            has_variable = spell_invalidated
-        }
+        limit = { var:wc_spell_stop_reason ?= flag:death }
+        remove_variable = spell_invalidated
+    }
+    else_if = {
+        limit = { has_variable = spell_invalidated }
         send_interface_message = {
             title = spell_cast_cancel_title
             type = msg_cast_canceled_invalidated
@@ -3794,9 +3896,9 @@ wc_cancel_tracked_spell_effect = {
         }
     }
 
-    ## trigger on_action
-    trigger_event = {
-        on_action = wc_on_spell_cast_cancelled
+    if = {
+        limit = { NOT = { var:wc_spell_stop_reason ?= flag:death } }
+        trigger_event = { on_action = wc_on_spell_cast_cancelled }
     }
     # An established channel already freed its payload on stop.
     if = {
