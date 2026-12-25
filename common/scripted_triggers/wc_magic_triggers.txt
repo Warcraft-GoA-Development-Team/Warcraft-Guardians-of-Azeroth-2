@@ -516,8 +516,54 @@ wc_arcane_dome_affects_army_trigger = {
     }
 }
 
+# The saved kind survives a lost reference. Self casts without a separate
+# recipient need no substitute, and resurrection validates the corpse separately.
+wc_lost_single_spell_target_trigger = {
+    trigger_if = {
+        limit = { var:$SPELL$_target_type ?= flag:character }
+        trigger_if = {
+            limit = { NOT = { exists = var:$SPELL$_recipient } }
+            NOT = { spell_target_is_only_self_trigger = { SPELL = flag:$SPELL$ } }
+        }
+        trigger_else = {
+            NOR = { flag:$SPELL$ = flag:raise_dead flag:$SPELL$ = flag:supreme_raise_dead }
+            var:$SPELL$_recipient = { is_alive = no }
+        }
+    }
+    trigger_else_if = {
+        limit = { var:$SPELL$_target_type ?= flag:title }
+        OR = {
+            NOT = { exists = var:$SPELL$_recipient }
+            # Consecration uses ownership to choose the effect's polarity.
+            AND = {
+                flag:$SPELL$ = flag:consecration
+                NOT = { exists = var:$SPELL$_recipient.holder }
+            }
+            AND = {
+                OR = {
+                    flag:$SPELL$ = flag:army_of_the_dead
+                    var:$SPELL$_recipient ?= { tier = tier_barony }
+                }
+                NOT = { exists = var:$SPELL$_recipient.title_province }
+            }
+        }
+    }
+    trigger_else_if = {
+        limit = {
+            exists = var:$SPELL$_target_type
+            wc_ai_army_target_type_trigger = { TYPE = var:$SPELL$_target_type }
+        }
+        NOT = { exists = var:$SPELL$_recipient.army_owner }
+    }
+    trigger_else = { always = no }
+}
+
 should_spell_cast_invalidate_trigger = {
     trigger_if = {
+        limit = { wc_lost_single_spell_target_trigger = { SPELL = $SPELL$ } }
+        always = yes
+    }
+    trigger_else_if = {
         limit = {
             wc_spell_is_order_trigger = { SPELL = $SPELL$ }
             NOT = { wc_spell_order_can_continue_trigger = { SPELL = $SPELL$ } }
@@ -531,28 +577,6 @@ should_spell_cast_invalidate_trigger = {
             OR = {
                 NOT = { exists = var:$SPELL$_recipient }
                 NOT = { wc_resurrection_form_matches_trigger = { SPELL = flag:$SPELL$ FORM = var:$SPELL$_type } }
-            }
-        }
-        always = yes
-    }
-    # A dead recipient can still exist but no longer supports variables.
-    # Cancel before checking stacks or resolving the spell against that character.
-    trigger_else_if = {
-        limit = {
-            OR = {
-                flag:$SPELL$ = flag:bless
-                flag:$SPELL$ = flag:seduction
-                flag:$SPELL$ = flag:shred
-                flag:$SPELL$ = flag:mana_tap
-                flag:$SPELL$ = flag:burnout
-                AND = {
-                    flag:$SPELL$ = flag:exorcism
-                    NOT = { var:$SPELL$_target_type ?= flag:character_list }
-                }
-            }
-            OR = {
-                NOT = { exists = var:$SPELL$_recipient }
-                var:$SPELL$_recipient ?= { is_alive = no }
             }
         }
         always = yes
@@ -643,30 +667,22 @@ should_spell_cast_invalidate_trigger = {
         }
         always = yes
     }
-    # A disbanded army can leave an unusable recipient during a delayed cast.
+    # The army still exists. Keep the saved side and ownership checks.
     trigger_else_if = {
         limit = {
-            OR = {
-                var:$SPELL$_target_type ?= flag:army
-                var:$SPELL$_target_type ?= flag:friendly_army
-                var:$SPELL$_target_type ?= flag:enemy_army
-            }
-            OR = {
-                NOT = { exists = var:$SPELL$_recipient.army_owner }
-                AND = {
-                    is_ai = yes
-                    exists = scope:wc_ai_army_side
-                    NOT = { AND = { flag:$SPELL$ = flag:create_portal scope:wc_cast_mode ?= flag:manual_order } }
-                    NOT = {
-                        var:$SPELL$_recipient = {
-                            exists = scope:caster.var:$SPELL$_original_recipient
-                            army_owner = scope:caster.var:$SPELL$_original_recipient
-                            wc_ai_valid_spell_army_trigger = { SPELL = flag:$SPELL$ }
-                            trigger_if = {
-                                limit = { NOT = { exists = scope:caster.var:$SPELL$_army_alignment } }
-                                army_owner = { wc_ai_army_owner_trigger = { TYPE = scope:caster.var:$SPELL$_target_type } }
-                            }
-                        }
+            exists = var:$SPELL$_target_type
+            wc_ai_army_target_type_trigger = { TYPE = var:$SPELL$_target_type }
+            is_ai = yes
+            exists = scope:wc_ai_army_side
+            NOT = { AND = { flag:$SPELL$ = flag:create_portal scope:wc_cast_mode ?= flag:manual_order } }
+            NOT = {
+                var:$SPELL$_recipient = {
+                    exists = scope:caster.var:$SPELL$_original_recipient
+                    army_owner = scope:caster.var:$SPELL$_original_recipient
+                    wc_ai_valid_spell_army_trigger = { SPELL = flag:$SPELL$ }
+                    trigger_if = {
+                        limit = { NOT = { exists = scope:caster.var:$SPELL$_army_alignment } }
+                        army_owner = { wc_ai_army_owner_trigger = { TYPE = scope:caster.var:$SPELL$_target_type } }
                     }
                 }
             }
@@ -675,12 +691,14 @@ should_spell_cast_invalidate_trigger = {
     }
     trigger_else_if = {
         limit = {
-            has_variable = $SPELL$_recipient
+            exists = var:$SPELL$_recipient
             OR = {
                 flag:$SPELL$ = flag:raise_dead
                 flag:$SPELL$ = flag:supreme_raise_dead
-                var:$SPELL$_recipient ?= {
-                    is_character_trigger = yes
+                var:$SPELL$_target_type ?= flag:character
+                AND = {
+                    NOT = { exists = var:$SPELL$_target_type }
+                    var:$SPELL$_recipient ?= { is_character_trigger = yes }
                 }
             }
         }
@@ -693,7 +711,7 @@ should_spell_cast_invalidate_trigger = {
     }
     trigger_else_if = {
         limit = {
-            has_variable = $SPELL$_recipient
+            exists = var:$SPELL$_recipient
         }
         OR = { 
             wc_can_continue_casting_trigger = no
