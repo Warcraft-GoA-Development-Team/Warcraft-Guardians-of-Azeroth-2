@@ -396,7 +396,7 @@ wc_materialize_demon_effect = {
                     limit = { NOT = { has_trait = in_twisting_nether } }
                     add_trait = in_twisting_nether
                 }
-                wc_refresh_spellcaster_effect = yes
+                trigger_event = { on_action = wc_on_summon_dismissed }
             }
         }
         clear_saved_scope = demon
@@ -411,25 +411,68 @@ wc_cancel_linked_summon_effect = {
     wc_restore_cancel_context_effect = { PATH = summon }
 }
 
-wc_end_summon_order_effect = {
+# Called on the owner when its linked creature is lost. A pending replacement
+# is not the old demon's channel. Only the matching payer can close a commission.
+wc_end_lost_demon_channel_effect = {
     if = {
-        limit = { var:wc_summon_caster.var:summon_demon_initiator ?= this }
-        var:wc_summon_caster = {
-            if = {
-                limit = { is_alive = yes }
-                wc_cancel_linked_summon_effect = yes
-            }
-            else = {
-                # A dead mage cannot receive the normal cast-cancelled event.
-                cancel_channeling_spell_effect = { SPELL = summon_demon RANK = 0 TYPE = disorder }
-                remove_list_variable = { name = current_spells_casting target = flag:summon_demon }
-                remove_variable = summoning_demon
-                remove_variable = summon_demon_cost
-                remove_variable = summon_demon_upfront_cost
-                remove_variable = summon_demon_initiator
-                remove_variable = summon_demon_cast_mode
+        limit = {
+            var:wc_summon_caster.var:summon_demon_initiator ?= this
+            var:wc_summon_caster = { already_channeling_spell_trigger = { SPELL = flag:summon_demon } }
+        }
+        wc_end_summon_order_effect = yes
+    }
+    else_if = {
+        limit = {
+            already_channeling_spell_trigger = { SPELL = flag:summon_demon }
+            NOT = { wc_spell_is_order_trigger = { SPELL = summon_demon } }
+        }
+        wc_cancel_linked_summon_effect = yes
+    }
+}
+
+# An external banishment has its own return event. Do not mark the demon as
+# voluntarily dismissed or save a second copy for the owner's next summon.
+wc_release_banished_summon_effect = {
+    clear_saved_scope = wc_departing_summoner
+    every_relation = {
+        type = summoner
+        limit = {
+            is_alive = yes
+            OR = {
+                already_channeling_spell_trigger = { SPELL = flag:summon_demon }
+                var:wc_summon_caster.var:summon_demon_initiator ?= this
             }
         }
+        save_temporary_scope_as = wc_departing_summoner
+    }
+    if = {
+        limit = { exists = scope:wc_departing_summoner }
+        remove_relation_summoner = scope:wc_departing_summoner
+        scope:wc_departing_summoner = { wc_end_lost_demon_channel_effect = yes }
+        clear_saved_scope = wc_departing_summoner
+    }
+}
+
+wc_end_summon_order_effect = {
+    if = {
+        limit = {
+            exists = var:wc_summon_caster
+            var:wc_summon_caster = { is_alive = yes }
+            var:wc_summon_caster.var:summon_demon_initiator ?= this
+        }
+        var:wc_summon_caster = { wc_cancel_linked_summon_effect = yes }
+    }
+    else_if = {
+        limit = {
+            has_variable = wc_summon_caster
+            OR = {
+                NOT = { exists = var:wc_summon_caster }
+                var:wc_summon_caster ?= { is_alive = no }
+            }
+            NOT = { already_channeling_spell_trigger = { SPELL = flag:summon_demon } }
+            has_summoned_demon_trigger = yes
+        }
+        wc_dismiss_summon_effect = yes
     }
     remove_variable = wc_summon_caster
 }
@@ -642,7 +685,7 @@ wc_dismiss_summon_effect = {
             limit = { NOT = { has_trait = in_twisting_nether } }
             add_trait = in_twisting_nether
         }
-        wc_refresh_spellcaster_effect = yes
+        trigger_event = { on_action = wc_on_summon_dismissed }
         if = {
             limit = {
                 is_courtier = yes
