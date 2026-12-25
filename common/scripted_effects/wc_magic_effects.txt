@@ -1513,12 +1513,69 @@ wc_filter_cast_group_effect = {
     clear_local_variable_list = wc_lost_cast_targets
 }
 
+# Counterspell and Frost Armor mark individuals. Divine Shield still blocks
+# the whole group. Only the caster owns the working list and result snapshot.
+wc_commit_group_defenses_effect = {
+    every_in_list = {
+        variable = $SPELL$_targets_list
+        if = {
+            limit = { is_alive = yes }
+            if = {
+                limit = { has_variable = should_include var:should_include = no }
+                add_to_local_variable_list = { name = wc_excluded_members target = this }
+            }
+            remove_variable = should_include
+        }
+        else = { add_to_local_variable_list = { name = wc_excluded_members target = this } }
+    }
+    every_in_local_list = {
+        variable = wc_excluded_members
+        save_temporary_scope_as = wc_excluded_member
+        scope:real_caster = {
+            remove_list_variable = { name = $SPELL$_targets_list target = scope:wc_excluded_member }
+            remove_list_variable = { name = casted_targets_list target = scope:wc_excluded_member }
+        }
+    }
+    clear_local_variable_list = wc_excluded_members
+    if = {
+        limit = { NOT = { any_in_list = { variable = $SPELL$_targets_list } } }
+        set_variable = { name = should_cast value = no }
+    }
+}
+
 add_spell_progression_effect = {
+    # A previous effect in this tick may have already ended the cast.
+    # Drop only the stale entry. An active channel still owns its cost and target.
+    if = {
+        limit = { NOT = { has_variable = $SPELL$_progress } }
+        if = {
+            limit = { is_casting_spell_trigger = { SPELL = flag:$SPELL$ } }
+            remove_variable = $SPELL$_elemental_favour_change
+            remove_list_variable = { name = current_spells_casting target = flag:$SPELL$ }
+            wc_prune_incoming_casts_effect = yes
+        }
+    }
+    else_if = {
+        limit = { is_casting_spell_trigger = { SPELL = flag:$SPELL$ } }
+        wc_progress_tracked_spell_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
+    }
+}
+
+wc_progress_tracked_spell_effect = {
+    change_variable = {
+        name = $SPELL$_progress
+        add = 5
+    }
+
+    # Instant spells have zero cast time. The last tick can also overshoot.
+    save_temporary_scope_value_as = { name = wc_cast_time value = wc_spell_$SPELL$_cast_time_value }
+
     # Only rebuild roles when an intermediate validity check needs them.
     clear_saved_scope = wc_ai_army_side
     if = {
         limit = {
             OR = {
+                var:$SPELL$_progress >= scope:wc_cast_time
                 flag:$SPELL$ = flag:crimson_binding
                 flag:$SPELL$ = flag:rewilding
                 wc_spell_is_order_trigger = { SPELL = $SPELL$ }
@@ -1543,7 +1600,7 @@ add_spell_progression_effect = {
     }
 
     if = {
-        limit = { has_variable = $SPELL$_progress has_variable_list = $SPELL$_targets_list }
+        limit = { has_variable_list = $SPELL$_targets_list }
         if = {
             limit = { var:$SPELL$_target_type ?= flag:character_list }
             wc_filter_cast_group_effect = { SPELL = $SPELL$ KIND = character }
@@ -1554,18 +1611,8 @@ add_spell_progression_effect = {
         }
     }
 
-    # A previous effect in this tick may have already ended the cast.
-    # Drop only the stale entry. An active channel still owns its cost and target.
+    # Check once per tick, with the final roles and surviving targets in place.
     if = {
-        limit = { NOT = { has_variable = $SPELL$_progress } }
-        remove_variable = $SPELL$_elemental_favour_change
-        if = {
-            limit = { is_casting_spell_trigger = { SPELL = flag:$SPELL$ } }
-            remove_list_variable = { name = current_spells_casting target = flag:$SPELL$ }
-            wc_prune_incoming_casts_effect = yes
-        }
-    }
-    else_if = {
         limit = {
             should_spell_cast_invalidate_trigger = { SPELL = $SPELL$ }
         }
@@ -1577,14 +1624,6 @@ add_spell_progression_effect = {
         }
     }
     else = {
-
-        change_variable = {
-            name = $SPELL$_progress
-            add = 5
-        }
-
-        # Instant spells have zero cast time. The last tick can also overshoot.
-        save_temporary_scope_value_as = { name = wc_cast_time value = wc_spell_$SPELL$_cast_time_value }
         if = {
             limit = { scope:wc_cast_time > 0 var:$SPELL$_progress < scope:wc_cast_time }
             set_variable = {
@@ -1597,19 +1636,19 @@ add_spell_progression_effect = {
             }
         }
         else = {
-            set_variable = { name = $SPELL$_progress_remaining value = 0 }
-            set_variable = { name = $SPELL$_progress_percent value = 100 }
-            wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
-
-            if = {
-                limit = { flag:$SPELL$ = flag:seduction }
-                wc_stop_tracking_seduction_effect = yes
-            }
+            # Commit to resolution. From here on even a complete miss is a finished cast.
             remove_list_variable = {
                 name = current_spells_casting
                 target = flag:$SPELL$
             }
             wc_prune_incoming_casts_effect = yes
+            set_variable = { name = $SPELL$_progress_remaining value = 0 }
+            set_variable = { name = $SPELL$_progress_percent value = 100 }
+
+            if = {
+                limit = { flag:$SPELL$ = flag:seduction }
+                wc_stop_tracking_seduction_effect = yes
+            }
 
             set_variable = {
                 name = casted_spell
@@ -1711,6 +1750,7 @@ add_spell_progression_effect = {
                     else_if = {
                         limit = {
                             var:$SPELL$_target_type = flag:character_list
+                            NOT = { is_target_in_variable_list = { name = $SPELL$_targets_list target = this } }
                         }
                         add_to_variable_list = {
                             name = $SPELL$_targets_list
@@ -1724,28 +1764,8 @@ add_spell_progression_effect = {
                 }
 
                 if = {
-                    limit = {
-                        has_variable_list = $SPELL$_targets_list
-                    }
-                    every_in_list = {
-                        variable = $SPELL$_targets_list
-                        if = {
-                            limit = {
-                                NOT = {
-                                    OR = {
-                                        NOT = {
-                                            has_variable = should_include
-                                        }
-                                        var:should_include = yes
-                                    }
-                                }
-                            }
-                            save_scope_as = new_target
-                            remove_list_variable = { name = $SPELL$_targets_list target = scope:new_target }
-                            remove_list_variable = { name = casted_targets_list target = scope:new_target }
-                        }
-                        remove_variable = should_include
-                    }
+                    limit = { var:$SPELL$_target_type ?= flag:character_list }
+                    wc_commit_group_defenses_effect = { SPELL = $SPELL$ }
                 }
 
                 # A blocked or reflected Subjugate never establishes a channel.
@@ -1779,8 +1799,8 @@ add_spell_progression_effect = {
                             }
                             var:should_cast = yes
                         }
+                        wc_spell_hit_target_present_trigger = yes
                     }
-                    remove_variable = should_cast
                     if = {
                         limit = {
                             spell_can_be_dodged_trigger = { SPELL = flag:$SPELL$ }
@@ -1850,7 +1870,10 @@ add_spell_progression_effect = {
                             }
                             random = {
                                 chance = 50
-                                spell_execute = { EFFECT = cast_$SPELL$_effect }
+                                if = {
+                                    limit = { OR = { exists = scope:wc_preview_caster wc_spell_hit_target_present_trigger = yes } }
+                                    spell_execute = { EFFECT = cast_$SPELL$_effect }
+                                }
                             }
                         }
                         else_if = { # Chance to double cast if you have relentless proc
@@ -1866,7 +1889,10 @@ add_spell_progression_effect = {
                             }
                             random = {
                                 chance = 15
-                                spell_execute = { EFFECT = cast_$SPELL$_effect }
+                                if = {
+                                    limit = { OR = { exists = scope:wc_preview_caster wc_spell_hit_target_present_trigger = yes } }
+                                    spell_execute = { EFFECT = cast_$SPELL$_effect }
+                                }
                             }
                         }
                     }
@@ -2157,7 +2183,10 @@ spell_dodge_effect = {
                     }
                     random = {
                         chance = 50
-                        spell_execute = { EFFECT = cast_$SPELL$_effect }
+                        if = {
+                            limit = { OR = { exists = scope:wc_preview_caster wc_spell_hit_target_present_trigger = yes } }
+                            spell_execute = { EFFECT = cast_$SPELL$_effect }
+                        }
                     }
                 }
                 else_if = { # Chance to double cast if you have relentless proc
@@ -2173,7 +2202,10 @@ spell_dodge_effect = {
                     }
                     random = {
                         chance = 15
-                        spell_execute = { EFFECT = cast_$SPELL$_effect }
+                        if = {
+                            limit = { OR = { exists = scope:wc_preview_caster wc_spell_hit_target_present_trigger = yes } }
+                            spell_execute = { EFFECT = cast_$SPELL$_effect }
+                        }
                     }
                 }
                 hidden_effect = {
@@ -3194,7 +3226,7 @@ wc_on_spell_cast_finish_effect = {
         limit = {
             has_variable = casted_target_type
             var:casted_target_type = flag:character
-            has_variable = casted_recipient
+            exists = var:casted_recipient
         }
         var:casted_recipient = {
             save_scope_as = current_target_character
@@ -3222,7 +3254,7 @@ wc_on_spell_cast_finish_effect = {
         limit = {
             has_variable = casted_target_type
             var:casted_target_type = flag:title
-            has_variable = casted_recipient
+            exists = var:casted_recipient
         }
         var:casted_recipient = {
             save_scope_as = current_target_title
@@ -3256,6 +3288,7 @@ wc_on_spell_cast_finish_effect = {
                 var:casted_target_type = flag:friendly_army
                 var:casted_target_type = flag:enemy_army
             }
+            exists = var:casted_recipient.army_owner
             NOT = { var:casted_recipient.army_owner = scope:caster }
         }
         var:casted_recipient = {
@@ -3314,6 +3347,7 @@ wc_on_spell_cast_finish_effect = {
                 var:casted_target_type = flag:enemy_army
             }
             exists = var:casted_recipient.army_commander
+            exists = var:casted_recipient.army_owner
             NOT = { var:casted_recipient.army_owner = scope:caster }
             NOT = { var:casted_recipient.army_commander = scope:caster }
             var:casted_recipient.army_commander = {
@@ -3463,6 +3497,7 @@ wc_on_spell_cast_finish_effect = {
         limit = {
             has_perk = elemental_water_magic_tree_1_perk_2
             var:casted_class = flag:elemental_air
+            exists = var:casted_recipient
             var:casted_target_type = flag:title
             spell_target_title_subtype_province_trigger = {
                 SPELL = var:casted_spell
