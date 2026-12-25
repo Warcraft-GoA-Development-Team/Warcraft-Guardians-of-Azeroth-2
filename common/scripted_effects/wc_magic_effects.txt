@@ -1516,6 +1516,68 @@ wc_filter_cast_group_effect = {
     clear_local_variable_list = wc_lost_cast_targets
 }
 
+# Per-spell preparation. Neither the open book nor cooldowns belong to this state.
+wc_clear_spell_preparation_effect = {
+    remove_variable = $SPELL$_progress
+    remove_variable = $SPELL$_progress_percent
+    remove_variable = $SPELL$_progress_remaining
+    remove_variable = $SPELL$_elemental_favour_change
+    remove_variable = $SPELL$_original_recipient
+    remove_variable = $SPELL$_type
+    remove_variable = $SPELL$_class
+    remove_variable = $SPELL$_army_side
+    remove_variable = $SPELL$_army_alignment
+    if = { limit = { flag:$SPELL$ = flag:create_portal } wc_clear_portal_cast_effect = yes }
+    if = { limit = { flag:$SPELL$ = flag:fire_shield } remove_variable = fire_shield_secondary_target }
+}
+
+# Active channels retain this payload until their own teardown.
+wc_clear_spell_payload_effect = {
+    clear_variable_list = $SPELL$_targets_list
+    remove_variable = $SPELL$_recipient
+    remove_variable = $SPELL$_target_type
+    remove_variable = $SPELL$_rank
+    remove_variable = $SPELL$_cost
+    if = {
+        limit = { flag:$SPELL$ = flag:summon_demon }
+        var:summon_demon_initiator ?= {
+            if = {
+                limit = { is_alive = yes var:wc_summon_caster ?= prev }
+                remove_variable = wc_summon_caster
+            }
+        }
+        remove_variable = summoning_demon
+    }
+    remove_variable = $SPELL$_initiator
+    remove_variable = $SPELL$_cast_mode
+}
+
+# These two snapshots can coexist during a nested cancellation.
+wc_clear_spell_result_effect = {
+    clear_variable_list = casted_targets_list
+    remove_variable = should_cast
+    remove_variable = should_reflect
+    remove_variable = casted_cost
+    remove_variable = casted_rank
+    remove_variable = casted_type
+    remove_variable = casted_spell
+    remove_variable = casted_recipient
+    remove_variable = casted_original_recipient
+    remove_variable = casted_class
+    remove_variable = casted_target_type
+}
+
+wc_clear_spell_cancellation_effect = {
+    clear_variable_list = cancelled_targets_list
+    remove_variable = cancelled_rank
+    remove_variable = cancelled_cost
+    remove_variable = cancelled_type
+    remove_variable = cancelled_spell
+    remove_variable = cancelled_recipient
+    remove_variable = cancelled_class
+    remove_variable = cancelled_target_type
+}
+
 # Counterspell and Frost Armor mark individuals. Divine Shield still blocks
 # the whole group. Only the caster owns the working list and result snapshot.
 wc_commit_group_defenses_effect = {
@@ -1719,6 +1781,8 @@ wc_progress_tracked_spell_effect = {
                 }
             }
 
+            else = { remove_variable = casted_original_recipient }
+
             set_variable = {
                 name = casted_class
                 value = var:$SPELL$_class
@@ -1787,12 +1851,7 @@ wc_progress_tracked_spell_effect = {
                         limit = { has_variable = should_reflect var:should_reflect = yes }
                         custom_tooltip = wc_spell_reflected
                     }
-                    wc_release_channel_cost_effect = { SPELL = subjugate }
                     remove_variable = casted_recipient
-                    remove_variable = subjugate_recipient
-                    remove_variable = subjugate_target_type
-                    remove_variable = subjugate_rank
-                    remove_variable = subjugate_cost
                 }
                 else_if = {
                     limit = {
@@ -1939,6 +1998,16 @@ wc_progress_tracked_spell_effect = {
                 }
             }
 
+            # A block or a miss can bypass channel registration. Only release
+            # the reservation here. The paid upfront fee is not refundable.
+            if = {
+                limit = {
+                    spell_is_channeled_trigger = { SPELL = flag:$SPELL$ }
+                    NOT = { already_channeling_spell_trigger = { SPELL = flag:$SPELL$ } }
+                }
+                wc_release_channel_cost_effect = { SPELL = $SPELL$ }
+            }
+
             # A completed channel has spent its one-time fee.
             if = {
                 limit = { flag:$SPELL$ = flag:druid_forms }
@@ -1960,7 +2029,6 @@ wc_progress_tracked_spell_effect = {
                     name = wc_spell_favour_delta
                     value = var:$SPELL$_elemental_favour_change
                 }
-                remove_variable = $SPELL$_elemental_favour_change
                 switch = {
                     trigger = flag:$TYPE$
                     flag:elemental_fire = { wc_apply_spell_favour_effect = { ELEMENT = elemental_fire } }
@@ -1981,42 +2049,18 @@ wc_progress_tracked_spell_effect = {
                 else = { remove_variable = using_convoke }
             }
 
+            wc_clear_spell_preparation_effect = { SPELL = $SPELL$ }
             if = {
-                limit = {
-                    NOT = { spell_is_channeled_trigger = { SPELL = flag:$SPELL$ } }
-                }
-                if = { limit = { flag:$SPELL$ = flag:create_portal } wc_clear_portal_cast_effect = yes }
-                clear_variable_list = $SPELL$_targets_list
-                remove_variable = $SPELL$_recipient
-                remove_variable = $SPELL$_target_type
-                remove_variable = $SPELL$_cost
-                remove_variable = $SPELL$_rank
+                limit = { NOT = { already_channeling_spell_trigger = { SPELL = flag:$SPELL$ } } }
+                wc_clear_spell_payload_effect = { SPELL = $SPELL$ }
             }
-            
-            # A commissioned demon stays linked to its payer for the whole channel.
-            if = {
+            else_if = {
+                # Only a commissioned summon needs its original payer after resolution.
                 limit = { NOT = { flag:$SPELL$ = flag:summon_demon } }
                 remove_variable = $SPELL$_initiator
                 remove_variable = $SPELL$_cast_mode
-                remove_variable = $SPELL$_army_side
-                remove_variable = $SPELL$_army_alignment
             }
-            clear_variable_list = casted_targets_list
-            remove_variable = should_cast
-            remove_variable = should_reflect
-            remove_variable = $SPELL$_progress
-            remove_variable = $SPELL$_progress_percent
-            remove_variable = $SPELL$_progress_remaining
-            remove_variable = $SPELL$_type
-            remove_variable = $SPELL$_class
-            remove_variable = $SPELL$_original_recipient
-            remove_variable = casted_cost
-            remove_variable = casted_rank
-            remove_variable = casted_type
-            remove_variable = casted_spell
-            remove_variable = casted_recipient
-            remove_variable = casted_class
-            remove_variable = casted_target_type
+            wc_clear_spell_result_effect = yes
         }
     }
 
@@ -3563,7 +3607,10 @@ cancel_cast_effect = {
     if = {
         limit = {
             OR = {
-                is_casting_spell_trigger = { SPELL = flag:$SPELL$ }
+                AND = {
+                    has_variable = $SPELL$_progress
+                    is_casting_spell_trigger = { SPELL = flag:$SPELL$ }
+                }
                 already_channeling_spell_trigger = { SPELL = flag:$SPELL$ }
             }
         }
@@ -3573,25 +3620,6 @@ cancel_cast_effect = {
 
 wc_cancel_tracked_spell_effect = {
     wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
-    if = { limit = { has_variable_list = wc_ai_trace_casts } wc_ai_trace_end_effect = { SPELL = $SPELL$ RESULT = cancel } }
-    if = {
-        limit = { flag:$SPELL$ = flag:seduction }
-        wc_stop_tracking_seduction_effect = yes
-    }
-    if = {
-        limit = { flag:$SPELL$ = flag:fire_shield }
-        remove_variable = fire_shield_secondary_target
-    }
-
-    if = {
-        limit = {
-            spell_is_ritual_trigger = {
-                SPELL = flag:$SPELL$
-            }
-        }
-        remove_character_flag = any_ritual_cd
-    }
-
     set_variable = {
         name = cancelled_spell
         value = flag:$SPELL$
@@ -3671,6 +3699,21 @@ wc_cancel_tracked_spell_effect = {
         cancel_channeling_spell_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
     }
     else = {
+        if = { limit = { has_variable_list = wc_ai_trace_casts } wc_ai_trace_end_effect = { SPELL = $SPELL$ RESULT = cancel } }
+        if = {
+            limit = { flag:$SPELL$ = flag:seduction }
+            wc_stop_tracking_seduction_effect = yes
+        }
+
+        if = {
+            limit = {
+                spell_is_ritual_trigger = {
+                    SPELL = flag:$SPELL$
+                }
+            }
+            remove_character_flag = any_ritual_cd
+        }
+
         # Detach first. A refund or a form change may itself stop other spells.
         remove_list_variable = { name = current_spells_casting target = flag:$SPELL$ }
         wc_prune_incoming_casts_effect = yes
@@ -3693,12 +3736,6 @@ wc_cancel_tracked_spell_effect = {
                     limit = { exists = var:summon_demon_upfront_cost }
                     set_variable = { name = cancelled_cost value = var:summon_demon_upfront_cost }
                     remove_variable = summon_demon_upfront_cost
-                }
-                var:summon_demon_initiator ?= {
-                    if = {
-                        limit = { is_alive = yes var:wc_summon_caster ?= prev }
-                        remove_variable = wc_summon_caster
-                    }
                 }
             }
         }
@@ -3736,35 +3773,13 @@ wc_cancel_tracked_spell_effect = {
     trigger_event = {
         on_action = wc_on_spell_cast_cancelled
     }
-    remove_variable = $SPELL$_initiator
-    remove_variable = $SPELL$_cast_mode
-    remove_variable = $SPELL$_army_side
-    remove_variable = $SPELL$_army_alignment
-
-    # remove vars
-    clear_variable_list = $SPELL$_targets_list
-    if = { limit = { flag:$SPELL$ = flag:create_portal } wc_clear_portal_cast_effect = yes }
-    clear_variable_list = cancelled_targets_list
-    remove_variable = should_cast
-    remove_variable = $SPELL$_progress
-    remove_variable = $SPELL$_recipient
-    remove_variable = $SPELL$_rank
-    remove_variable = $SPELL$_cost
-    remove_variable = $SPELL$_elemental_favour_change
-    remove_variable = $SPELL$_progress_percent
-    remove_variable = $SPELL$_progress_remaining
-    remove_variable = $SPELL$_type
-    remove_variable = $SPELL$_class
-    remove_variable = $SPELL$_target_type
-    remove_variable = $SPELL$_original_recipient
-    remove_variable = cancelled_rank
-    remove_variable = cancelled_cost
-    remove_variable = cancelled_type
-    remove_variable = cancelled_spell
-    remove_variable = cancelled_recipient
-    remove_variable = cancelled_class
-    remove_variable = cancelled_target_type
-    if = { limit = { flag:$SPELL$ = flag:summon_demon } remove_variable = summoning_demon }
+    # An established channel already freed its payload on stop.
+    if = {
+        limit = { has_variable = $SPELL$_progress }
+        wc_clear_spell_preparation_effect = { SPELL = $SPELL$ }
+        wc_clear_spell_payload_effect = { SPELL = $SPELL$ }
+    }
+    wc_clear_spell_cancellation_effect = yes
 
     if = { limit = { flag:$TYPE$ = flag:none } } # error suppression
 }
@@ -5082,14 +5097,7 @@ cancel_channeling_spell_effect = {
             limit = { is_alive = yes }
             remove_list_variable = { name = being_channelled_by target = prev }
         }
-        clear_variable_list = $SPELL$_targets_list
-        remove_variable = $SPELL$_recipient
-        remove_variable = $SPELL$_target_type
-        remove_variable = $SPELL$_rank
-        remove_variable = $SPELL$_initiator
-        remove_variable = $SPELL$_cast_mode
-        remove_variable = $SPELL$_army_side
-        remove_variable = $SPELL$_army_alignment
+        wc_clear_spell_payload_effect = { SPELL = $SPELL$ }
         if = { limit = { $RANK$ = 2 } } # error suppression
         if = { limit = { flag:$TYPE$ = flag:spoon } } # error suppression
     }
