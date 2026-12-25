@@ -334,82 +334,60 @@ get_elemental_disposition_effect = {
     }
 }
 
+# Compute the signed base once from the selected price (preview) or the paid cost (cast).
+wc_calculate_spell_favour_effect = {
+    save_temporary_scope_value_as = {
+        name = wc_spell_favour_delta
+        value = {
+            value = $COST$
+            if = {
+                limit = { spell_is_ritual_trigger = { SPELL = flag:$SPELL$ } }
+                divide = 4
+            }
+            else = { divide = 2 }
+            if = { limit = { $POLARITY$ ?= flag:decay } multiply = -1 }
+            else_if = { limit = { NOT = { $POLARITY$ ?= flag:spirit } } value = 0 }
+        }
+    }
+}
+
+# The normal favour effect applies cultural bonuses only to gains and handles piety and caps.
+wc_apply_spell_favour_effect = {
+    if = {
+        limit = { scope:wc_spell_favour_delta > 0 }
+        wc_change_amount_element_favour_effect = {
+            ELEMENT = $ELEMENT$
+            CHANGE = add
+            VALUE = scope:wc_spell_favour_delta
+        }
+    }
+    else_if = {
+        limit = { scope:wc_spell_favour_delta < 0 }
+        save_temporary_scope_value_as = {
+            name = wc_spell_favour_loss
+            value = { value = scope:wc_spell_favour_delta multiply = -1 }
+        }
+        wc_change_amount_element_favour_effect = {
+            ELEMENT = $ELEMENT$
+            CHANGE = subtract
+            VALUE = scope:wc_spell_favour_loss
+        }
+    }
+}
+
 show_spell_tt_effect_elemental = {
     show_spell_tt_effect = { SPELL = $SPELL$ TYPE = $TYPE$ RANK = $RANK$ }
+    # The book previews the current selection, never an in-flight cast of the same spell.
     if = {
-        limit = { # Change elemental disposition
-            spell_is_elemental_trigger = { SPELL = flag:$SPELL$ }
-            OR = {
-                exists = var:$SPELL$_type
-                exists = var:elemental_type
-            }
+        limit = {
+            has_variable = elemental_type
+            wc_convoke_active_trigger = no
+            NOT = { spell_is_channeled_trigger = { SPELL = flag:$SPELL$ } }
         }
-        if = {
-            limit = {
-                NOT = {
-                    spell_is_ritual_trigger = {
-                        SPELL = flag:$SPELL$
-                    }
-                }
-            }
-            save_scope_value_as = {
-                name = elemental_favour_change
-                value = {
-                    add = wc_spell_$SPELL$_cost_mana_value
-                    divide = 2
-                }
-            }
+        wc_calculate_spell_favour_effect = {
+            SPELL = $SPELL$ COST = wc_spell_$SPELL$_cost_mana_value POLARITY = var:elemental_type
         }
-        else = {
-            save_scope_value_as = {
-                name = elemental_favour_change
-                value = {
-                    add = wc_spell_$SPELL$_cost_mana_value
-                    divide = 4
-                }
-            }
-        }
-
-        if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:$SPELL$_type
-                        NOT = { exists = var:elemental_type }
-                        var:$SPELL$_type = flag:spirit
-                    }
-                    AND = {
-                        exists = var:elemental_type
-                        var:elemental_type = flag:spirit
-                    }
-                }
-            }
-            wc_change_amount_element_favour_effect = {
-                ELEMENT = $TYPE$
-                CHANGE = add
-                VALUE = scope:elemental_favour_change
-            }
-        }
-        else_if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:$SPELL$_type
-                        NOT = { exists = var:elemental_type }
-                        var:$SPELL$_type = flag:decay
-                    }
-                    AND = {
-                        exists = var:elemental_type
-                        var:elemental_type = flag:decay
-                    }
-                }
-            }
-            wc_change_amount_element_favour_effect = {
-                ELEMENT = $TYPE$
-                CHANGE = subtract
-                VALUE = scope:elemental_favour_change
-            }
-        }
+        wc_apply_spell_favour_effect = { ELEMENT = $TYPE$ }
     }
 }
 
@@ -998,6 +976,18 @@ spell_cast_effect = {
             name = $SPELL$_type
             value = var:elemental_type
         }
+        # The cost is zeroed for Convoke. A regeneration reservation is not a mana payment.
+        if = {
+            limit = {
+                has_variable = wc_current_mana_variable
+                var:$SPELL$_cost > 0
+                NOT = { spell_is_channeled_trigger = { SPELL = flag:$SPELL$ } }
+            }
+            wc_calculate_spell_favour_effect = {
+                SPELL = $SPELL$ COST = var:$SPELL$_cost POLARITY = var:$SPELL$_type
+            }
+            set_variable = { name = $SPELL$_elemental_favour_change value = scope:wc_spell_favour_delta }
+        }
     }
     else_if = {
         limit = {
@@ -1526,6 +1516,7 @@ add_spell_progression_effect = {
     # Drop only the stale entry. An active channel still owns its cost and target.
     if = {
         limit = { NOT = { has_variable = $SPELL$_progress } }
+        remove_variable = $SPELL$_elemental_favour_change
         if = {
             limit = { is_casting_spell_trigger = { SPELL = flag:$SPELL$ } }
             remove_list_variable = { name = current_spells_casting target = flag:$SPELL$ }
@@ -1577,8 +1568,6 @@ add_spell_progression_effect = {
                 target = flag:$SPELL$
             }
             wc_prune_incoming_casts_effect = yes
-
-            set_variable = spell_complete
 
             set_variable = {
                 name = casted_spell
@@ -1900,6 +1889,22 @@ add_spell_progression_effect = {
             wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
             if = { limit = { has_variable_list = wc_ai_trace_casts } wc_ai_trace_end_effect = { SPELL = $SPELL$ RESULT = finish } }
             wc_finalize_spell_cast_effect = yes
+            # Consume once, outside hit, repeat and cooldown branches. Only expand valid element keys.
+            if = {
+                limit = { has_variable = $SPELL$_elemental_favour_change }
+                save_temporary_scope_value_as = {
+                    name = wc_spell_favour_delta
+                    value = var:$SPELL$_elemental_favour_change
+                }
+                remove_variable = $SPELL$_elemental_favour_change
+                switch = {
+                    trigger = flag:$TYPE$
+                    flag:elemental_fire = { wc_apply_spell_favour_effect = { ELEMENT = elemental_fire } }
+                    flag:elemental_water = { wc_apply_spell_favour_effect = { ELEMENT = elemental_water } }
+                    flag:elemental_earth = { wc_apply_spell_favour_effect = { ELEMENT = elemental_earth } }
+                    flag:elemental_air = { wc_apply_spell_favour_effect = { ELEMENT = elemental_air } }
+                }
+            }
 
             # One charge per finalization, including Convoke itself (9 -> 8).
             # Keep the last charge through all effects and cooldown checks.
@@ -1941,7 +1946,6 @@ add_spell_progression_effect = {
             remove_variable = $SPELL$_type
             remove_variable = $SPELL$_class
             remove_variable = $SPELL$_original_recipient
-            remove_variable = elemental_favour_change
             remove_variable = casted_cost
             remove_variable = casted_rank
             remove_variable = casted_type
@@ -2206,80 +2210,6 @@ get_resist_localization = {
 
 add_spell_progression_effect_elemental = {
     add_spell_progression_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
-    if = {
-        limit = { # Change elemental disposition
-            has_variable = spell_complete
-            spell_is_elemental_trigger = { SPELL = flag:$SPELL$ }
-            OR = {
-                exists = var:$SPELL$_type
-                exists = var:elemental_type
-            }
-        }
-        if = {
-            limit = {
-                NOT = {
-                    spell_is_ritual_trigger = { SPELL = flag:$SPELL$ }
-                }
-            }
-            save_scope_value_as = {
-                name = elemental_favour_change
-                value = {
-                    add = wc_spell_$SPELL$_cost_mana_value
-                    divide = 2
-                }
-            }
-        }
-        else = {
-            save_scope_value_as = {
-                name = elemental_favour_change
-                value = {
-                    add = wc_spell_$SPELL$_cost_mana_value
-                    divide = 4
-                }
-            }
-        }
-
-        if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:$SPELL$_type
-                        var:$SPELL$_type = flag:spirit
-                    }
-                    AND = {
-                        exists = var:elemental_type
-                        var:elemental_type = flag:spirit
-                    }
-                }
-            }
-            wc_change_amount_element_favour_effect = {
-                ELEMENT = $TYPE$
-                CHANGE = add
-                VALUE = scope:elemental_favour_change
-            }
-        }
-        else_if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:$SPELL$_type
-                        var:$SPELL$_type = flag:decay
-                    }
-                    AND = {
-                        exists = var:elemental_type
-                        var:elemental_type = flag:decay
-                    }
-                }
-            }
-            wc_change_amount_element_favour_effect = {
-                ELEMENT = $TYPE$
-                CHANGE = subtract
-                VALUE = scope:elemental_favour_change
-            }
-        }
-        remove_variable = spell_complete
-    }
-    remove_variable = spell_complete
 }
 
 # One link per caster and target, even when several spells are in flight.
@@ -3651,6 +3581,7 @@ wc_cancel_tracked_spell_effect = {
     remove_variable = $SPELL$_recipient
     remove_variable = $SPELL$_rank
     remove_variable = $SPELL$_cost
+    remove_variable = $SPELL$_elemental_favour_change
     remove_variable = $SPELL$_progress_percent
     remove_variable = $SPELL$_progress_remaining
     remove_variable = $SPELL$_type
