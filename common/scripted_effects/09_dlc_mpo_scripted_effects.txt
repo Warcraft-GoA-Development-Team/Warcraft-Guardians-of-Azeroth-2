@@ -29,7 +29,7 @@ creating_kingdom_empire_title_effect = {
 		save_scope_as = change
 		add_claim_on_loss = no
 	}
-	
+
 	scope:new_title = {
 		add_to_list = creating_new_titles
 	}
@@ -41,7 +41,7 @@ creating_kingdom_empire_title_effect = {
 			change = scope:change
 		}
 	}
-	
+
 	resolve_title_and_vassal_change = scope:change
 
 	scope:new_title = {
@@ -227,8 +227,8 @@ migration_settle_down_obedient_vassal_effect = {
 	scope:actor = {
 		ordered_in_list = {
 			variable = obedient_vassals
-			order_by = { 
-				value = 1 
+			order_by = {
+				value = 1
 				domicile ?= {
 					add = herd
 				}
@@ -254,7 +254,7 @@ migration_settle_down_obedient_vassal_effect = {
 		value = culture
 	}
 	set_county_culture = scope:current_vassal.domicile.domicile_culture
-	set_county_faith = scope:current_vassal.domicile.domicile_faith
+	set_county_rite = scope:current_vassal.domicile.domicile_rite
 	scope:current_vassal = {
 		change_liege = {
 			liege = scope:actor
@@ -408,8 +408,8 @@ migration_message_effect = {
 		limit = { is_vassal_of = scope:old_holder }
 		send_interface_message = {
 			type = msg_migration_into_realm
-			title = msg_migration_into_realm_tributary_title
-			desc = msg_migration_into_realm_tributary_desc
+			title = msg_migration_into_liege_title
+			desc = msg_migration_into_liege_desc
 			left_icon = scope:actor
 			right_icon = scope:old_holder
 		}
@@ -530,19 +530,24 @@ migration_title_and_vassal_change_effect = {
 			scope:target_title.tier >= tier_kingdom
 		}
 		scope:target_title ?= {
-			every_de_jure_county_holder = {
+			every_in_de_jure_hierarchy = {
+				continue = {
+					tier >= tier_duchy
+				}
 				limit = {
-					OR = {
-						any_in_list = {
-							list = old_holder
-							this = prev
-						}
-						this = scope:recipient
-						AND = {
-							scope:recipient = this.liege
-							any_held_county = {
-								exists = duchy
-								NOT = { target_is_de_jure_liege_or_above = scope:target_title }
+					holder ?= {
+						OR = {
+							any_in_list = {
+								list = old_holder
+								this = prev
+							}
+							this = scope:recipient
+							AND = {
+								scope:recipient = this.liege
+								any_held_county = {
+									is_landless_type_title = no
+									NOT = { target_is_de_jure_liege_or_above = scope:target_title }
+								}
 							}
 						}
 					}
@@ -559,15 +564,15 @@ migration_title_and_vassal_change_effect = {
 					OR = {
 						any_in_list = {
 							list = old_holder
-							NOT = { this = prev }
+							this != prev
 							this = prev.liege
 						}
 						AND = {
-							NOT = { this = scope:recipient }
+							this != scope:recipient
 							scope:recipient = this.liege
 						}
 					}
-					NOT = { this = scope:actor }
+					this != scope:actor
 				}
 				add_to_list = new_vassals
 			}
@@ -675,7 +680,7 @@ migration_title_and_vassal_change_effect = {
 						save_scope_as = change4
 					}
 					ordered_held_county = {
-						limit = { 
+						limit = {
 							exists = duchy
 							NOT = { this = scope:actor.capital_province.county }
 						}
@@ -755,7 +760,7 @@ migration_title_and_vassal_change_effect = {
 	# Change 8: If for some reason you have any vassals who are still your subjects, but don't hold land, they will become independent
 	scope:actor = {
 		every_vassal = {
-			limit = { 
+			limit = {
 				NOT = {
 					any_held_county = {
 						exists = duchy
@@ -793,6 +798,44 @@ migration_title_and_vassal_change_effect = {
 		debug_log = "Migration completed"
 		debug_log_scopes = yes
 	}
+
+	# Safeguard: Make sure everyone follow you instead of staying at the previous location
+	hidden_effect = {
+		scope:actor = {
+			update_domicile_and_courtier_location_effect = yes
+		}
+		scope:recipient ?= {
+			update_domicile_and_courtier_location_effect = yes
+		}
+		every_in_list = {
+			list = settled_vassal
+			update_domicile_and_courtier_location_effect = yes
+		}
+	}
+}
+
+update_domicile_and_courtier_location_effect = {
+	if = {
+		limit = {
+			exists = capital_province
+			is_ruler = yes
+		}
+		every_courtier_or_guest = {
+			limit = {
+				location != prev.capital_province
+				should_in_default_location_trigger = yes
+			}
+			debug_log = "Courtier not updated in migration"
+			debug_log_scopes = no
+			set_location_to_default = yes
+		}
+		every_prisoner = {
+			limit = { location != prev.capital_province }
+			debug_log = "Prisoner not updated in migration"
+			debug_log_scopes = no
+			set_location_to_default = yes
+		}
+	}
 }
 
 migration_set_obedient_vassal_effect = {
@@ -809,6 +852,7 @@ migration_set_obedient_vassal_effect = {
 		create_character = {
 			template = herder_character
 			faith = scope:current_vassal.domicile.domicile_faith
+			rite = scope:current_vassal.domicile.domicile_rite
 			culture = scope:current_vassal.domicile.domicile_culture
 			location = scope:current_vassal.primary_title.title_capital_county.title_province
 			save_scope_as = herder_character
@@ -865,7 +909,39 @@ offer_confederation_accepter_effect = {
 		custom_tooltip = join_confederation_recipient_tt
 	}
 	custom_tooltip = confederation_defensive_wars_tt
-	custom_tooltip = unlock_leave_confederation_interaction_tt
+	custom_tooltip = unlock_leave_confederation_decision_tt
+}
+
+leave_confederation_membership_effect = {
+	if = {
+		limit = {
+			any_confederation_member = {
+				count >= 2
+				NOT = { this = $LEAVER$ }
+			}
+		}
+		if = {
+			limit = { is_title_based = yes }
+			save_temporary_scope_as = leaving_confederation
+			$LEAVER$ = {
+				every_held_title = {
+					limit = { title_confederation ?= scope:leaving_confederation }
+					add_to_temporary_list = leaving_member_titles
+				}
+			}
+			every_in_list = {
+				list = leaving_member_titles
+				scope:leaving_confederation = { remove_confederation_member_title = prev }
+			}
+		}
+		else = {
+			remove_confederation_member = $LEAVER$
+		}
+	}
+	else = {
+		# Not enough members would remain, so the whole confederation is dissolved.
+		disband_confederation = yes
+	}
 }
 
 confederation_realm_transfer_effect = {
@@ -896,7 +972,7 @@ confederation_realm_transfer_effect = {
 		}
 	}
 	resolve_title_and_vassal_change = scope:change_3
-	
+
 	every_in_list = {
 		custom = custom.every_non_de_jure_vassal
 		list = vassals_to_transfer
@@ -1344,7 +1420,7 @@ mpo_execution_head_artifact_creation_effect = {
 			set_owner = root
 		}
 	}
-	
+
 	random_list = {
 		4 = {
 			trigger = {
@@ -1473,7 +1549,7 @@ mpo_execution_head_artifact_creation_effect = {
 # 		limit = {
 # 			NOT = {
 # 				any_character_artifact = {
-# 					scope:artifact.var:paiza_patron ?= root
+# 					var:paiza_patron ?= root
 # 				}
 # 			}
 # 		}
@@ -1486,7 +1562,7 @@ mpo_execution_head_artifact_creation_effect = {
 # 		limit = {
 # 			NOT = {
 # 				any_character_artifact = {
-# 					scope:artifact.var:paiza_patron ?= root
+# 					var:paiza_patron ?= root
 # 				}
 # 			}
 # 		}
@@ -1502,16 +1578,16 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Merv
 # # 			trigger = {
 # # 				title:c_bukhara = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 10
 # # 					NOT = {
 # # 						holder.top_liege = {
-# # 							government_has_flag = nomadic_government
+# # 							government_has_flag = government_is_nomadic
 # # 						}
 # # 					}
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_bukhara.development_level
+# # 				add = title:c_bukhara.prosperity_level
 # # 			}
 # # 			title:b_bukhara = {
 # # 				save_scope_as = merchant_origin
@@ -1520,16 +1596,16 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Nishapur
 # # 			trigger = {
 # # 				title:c_nishapur = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 10
 # # 					NOT = {
 # # 						holder.top_liege = {
-# # 							government_has_flag = nomadic_government
+# # 							government_has_flag = government_is_nomadic
 # # 						}
 # # 					}
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_nishapur.development_level
+# # 				add = title:c_nishapur.prosperity_level
 # # 			}
 # # 			title:b_nishapur = {
 # # 				save_scope_as = merchant_origin
@@ -1538,7 +1614,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Khotan
 # # 			trigger = {
 # # 				title:c_khotan = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1547,7 +1623,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_khotan.development_level
+# # 				add = title:c_khotan.prosperity_level
 # # 			}
 # # 			title:b_khotan = {
 # # 				save_scope_as = merchant_origin
@@ -1556,7 +1632,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Wroclaw
 # # 			trigger = {
 # # 				title:c_breslau = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1565,7 +1641,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_breslau.development_level
+# # 				add = title:c_breslau.prosperity_level
 # # 			}
 # # 			title:b_breslau = {
 # # 				save_scope_as = merchant_origin
@@ -1574,7 +1650,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Krakow
 # # 			trigger = {
 # # 				title:c_krakowska = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1583,7 +1659,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_krakowska.development_level
+# # 				add = title:c_krakowska.prosperity_level
 # # 			}
 # # 			title:b_krakow = {
 # # 				save_scope_as = merchant_origin
@@ -1592,7 +1668,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Novgorod
 # # 			trigger = {
 # # 				title:c_novgorod = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1601,7 +1677,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_novgorod.development_level
+# # 				add = title:c_novgorod.prosperity_level
 # # 			}
 # # 			title:b_novgorod  = {
 # # 				save_scope_as = merchant_origin
@@ -1610,7 +1686,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Kyiv
 # # 			trigger = {
 # # 				title:c_kiev = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1619,7 +1695,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_kiev.development_level
+# # 				add = title:c_kiev.prosperity_level
 # # 			}
 # # 			title:b_kiev = {
 # # 				save_scope_as = merchant_origin
@@ -1628,7 +1704,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Baghdad
 # # 			trigger = {
 # # 				title:c_baghdad = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1637,7 +1713,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_baghdad.development_level
+# # 				add = title:c_baghdad.prosperity_level
 # # 			}
 # # 			title:b_baghdad = {
 # # 				save_scope_as = merchant_origin
@@ -1646,7 +1722,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Pisa
 # # 			trigger = {
 # # 				title:c_pisa = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1655,7 +1731,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_pisa.development_level
+# # 				add = title:c_pisa.prosperity_level
 # # 			}
 # # 			title:b_pisa = {
 # # 				save_scope_as = merchant_origin
@@ -1664,7 +1740,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Venice
 # # 			trigger = {
 # # 				title:c_baghdad = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1673,7 +1749,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_baghdad.development_level
+# # 				add = title:c_baghdad.prosperity_level
 # # 			}
 # # 			title:b_baghdad = {
 # # 				save_scope_as = merchant_origin
@@ -1682,7 +1758,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Cairo
 # # 			trigger = {
 # # 				title:c_cairo = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1691,7 +1767,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_cairo.development_level
+# # 				add = title:c_cairo.prosperity_level
 # # 			}
 # # 			title:b_cairo = {
 # # 				save_scope_as = merchant_origin
@@ -1700,7 +1776,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Genua
 # # 			trigger = {
 # # 				title:c_genoa = {
-# # 					development_level >= 30
+# # 					prosperity_level >= 30
 # # 					NOT = {
 # # 						holder.top_liege = {
 # # 							government_has_flag = nomadic_government
@@ -1709,7 +1785,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 				}
 # # 			}
 # # 			modifier = {
-# # 				add = title:c_genoa.development_level
+# # 				add = title:c_genoa.prosperity_level
 # # 			}
 # # 			title:b_genoa = {
 # # 				save_scope_as = merchant_origin
@@ -1718,7 +1794,7 @@ mpo_execution_head_artifact_creation_effect = {
 # # 		1 = { #Constantinople
 # # 			#something has to be in constantinople
 # # 			modifier = {
-# # 				add = title:c_byzantion.development_level
+# # 				add = title:c_byzantion.prosperity_level
 # # 			}
 # # 			title:b_constantinople = {
 # # 				save_scope_as = merchant_origin
@@ -2213,7 +2289,6 @@ mpo_decisions_events_friend_fail_effect = {
 							this = scope:friendship_target
 							this = scope:heir
 							has_relation_friend = scope:friendship_target
-							has_relation_best_friend = scope:friendship_target
 							has_any_bad_relationship_with_character_trigger = { CHARACTER = scope:friendship_target }
 							is_at_war_with = scope:friendship_target
 						}
@@ -2227,7 +2302,6 @@ mpo_decisions_events_friend_fail_effect = {
 							this = scope:friendship_target
 							this = scope:heir
 							has_relation_friend = scope:friendship_target
-							has_relation_best_friend = scope:friendship_target
 							has_any_bad_relationship_with_character_trigger = { CHARACTER = scope:friendship_target }
 							is_at_war_with = scope:friendship_target
 						}
@@ -2244,7 +2318,6 @@ mpo_decisions_events_friend_fail_effect = {
 						this = scope:friendship_target
 						this = scope:heir
 						has_relation_friend = scope:friendship_target
-						has_relation_best_friend = scope:friendship_target
 						has_any_bad_relationship_with_character_trigger = { CHARACTER = scope:friendship_target }
 						is_at_war_with = scope:friendship_target
 					}
@@ -2267,7 +2340,6 @@ mpo_decisions_events_friend_fail_effect = {
 							this = scope:friendship_target
 							this = scope:heir
 							has_relation_friend = scope:friendship_target
-							has_relation_best_friend = scope:friendship_target
 							has_any_bad_relationship_with_character_trigger = { CHARACTER = scope:friendship_target }
 							is_at_war_with = scope:friendship_target
 						}
@@ -2294,7 +2366,6 @@ mpo_decisions_events_friend_fail_effect = {
 				scope:friendship_target = {
 					NOR = {
 						has_relation_friend = scope:friendship_target
-						has_relation_best_friend = scope:friendship_target
 						has_any_bad_relationship_with_character_trigger = { CHARACTER = root }
 					}
 				}
@@ -2363,7 +2434,7 @@ mpo_decisions_events_friend_fail_effect = {
 				}
 				scope:friendship_target = {
 					short_term_gold >= minor_gold_value
-					
+
 				}
 			}
 			scope:friendship_target = {
@@ -2610,7 +2681,7 @@ mpo_heir_lifestyle_xp_gain_effect = {
 				this = trait:drunkard
 			}
 			scope:heir = {
-				has_trait = lifestyle_reveler
+				NOT = { has_trait = lifestyle_reveler }
 			}
 		}
 		scope:heir = {
@@ -2654,27 +2725,12 @@ mpo_heir_lifestyle_xp_gain_effect = {
 				this = trait:hashishiyah
 			}
 			scope:heir = {
-				has_trait = lifestyle_reveler
+				has_trait = lifestyle_herbalist
 			}
 		}
 		scope:heir = {
-			add_trait = lifestyle_reveler
-		}
-	}
-	else_if = {
-		limit = {
-			scope:lifestyle_trait = {
-				this = trait:hashishiyah
-			}
-			scope:heir = {
-				has_trait = lifestyle_reveler
-			}
-		}
-		scope:heir = {
-			add_trait_xp = {
-				trait = lifestyle_reveler
-				value = 30
-			}
+			add_stewardship_skill = 1
+			add_diplomacy_lifestyle_xp = medium_lifestyle_xp
 		}
 	}
 }
@@ -3055,11 +3111,74 @@ nomad_domicile_refund_effect = {
 	}
 }
 
-nomad_convert_people_to_tribe_effect = {
+#nomad_convert_people_to_tribe_effect = { # Warcraft TODO
+#	change_government = tribal_government
+#
+#	#Winning a cool war to get this government should mean high authority
+#	if = {
+#		limit = {
+#			exists = scope:overrunner
+#			this = scope:overrunner
+#		}
+#		add_realm_law = tribal_authority_2
+#	}
+#}
+
+nomad_convert_realm_to_tribal_effect = {
+	every_sub_realm_county = {
+		limit = {
+			title_province = {
+				OR = { 
+					has_holding_type = nomad_holding 
+					has_holding_type = herder_holding 
+				}
+			}
+		}
+		title_province = {
+			set_holding_type = tribal_holding
+		}
+		add_to_list = holding_conversion
+	}
 	change_government = tribal_government
-	
-	#Winning a cool war to get this government should mean high authority
-	# Warcraft
+	every_vassal_or_below = {
+		limit = {
+			has_government = nomad_government
+		}
+		if = {
+			limit = { has_realm_law = nomadic_authority_1 }
+			remove_realm_law = nomadic_authority_1
+		}
+		if = {
+			limit = { has_realm_law = nomadic_authority_2 }
+			remove_realm_law = nomadic_authority_2
+		}
+		if = {
+			limit = { has_realm_law = nomadic_authority_3 }
+			remove_realm_law = nomadic_authority_3
+		}
+		if = {
+			limit = { has_realm_law = nomadic_authority_4 }
+			remove_realm_law = nomadic_authority_4
+		}
+		if = {
+			limit = { has_realm_law = nomadic_authority_5 }
+			remove_realm_law = nomadic_authority_5
+		}
+		change_government = tribal_government
+		if = {
+			limit = {
+				NOT = { has_realm_law = tribal_authority_1 }
+			}
+			add_realm_law_skip_effects = tribal_authority_1
+		}
+	}
+	#Start off tribal authorities.
+	if = {
+		limit = {
+			NOT = { has_realm_law = tribal_authority_2 }
+		}
+		add_realm_law_skip_effects = tribal_authority_2
+	}
 }
 
 nomad_convert_people_to_clan_effect = {
@@ -3086,675 +3205,692 @@ nomad_convert_people_to_feudal_effect = {
 	}
 }
 
-mpo_overrunning_vassal_title_distribution_effect = {
-	every_held_title = {
-		limit = {
-			tier = tier_county
-			any_this_title_or_de_jure_above = {
-				tier = tier_duchy
-				NOT = {
-					this = scope:new_capital_duchy
-				}
-			}
-		}
-		add_to_list = overrun_counties
-	}
-	scope:target = {
-		every_direct_de_jure_vassal_title = {
-			limit = {
-				tier = tier_duchy
-				NOT = {
-					this = scope:new_capital_duchy
-				}
-				any_de_jure_county = {
-					count >= 2
-					holder = scope:attacker
-				}
-				OR = {
-					NOT = { exists = holder }
-					holder.top_liege = scope:defender
-					holder.top_liege = scope:attacker
-				}
-			}
-			add_to_list = overrun_duchies
-		}
-	}
-	#Distribute all counties
-	while = {
-		limit = {
-			any_in_list = {
-				list = overrun_counties
-				holder = scope:attacker
-			}
-			# Warcraft
-		}
-		#Is a duchy available?
-		if = {
-			limit = {
-				any_in_list = {
-					list = overrun_duchies
-					any_de_jure_county = {
-						holder = scope:attacker
-					}
-				}
-			}
-			#Grant biggest duchy available
-			if = {
-				limit = {
-					any_in_list = {
-						list = overrun_duchies
-						#Forgive me for how stupid this is
-						any_de_jure_county = {
-							count >= 5
-							holder = scope:attacker
-						}
-					}
-				}
-				random_in_list = {
-					list = overrun_duchies
-					limit = {
-						any_de_jure_county = {
-							count >= 5
-							holder = scope:attacker
-						}
-					}
-					save_scope_as = duchy_to_grant
-				}
-			}
-			else_if = {
-				limit = {
-					any_in_list = {
-						list = overrun_duchies
-						#Forgive me for how stupid this is
-						any_de_jure_county = {
-							count >= 4
-							holder = scope:attacker
-						}
-					}
-				}
-				random_in_list = {
-					list = overrun_duchies
-					limit = {
-						any_de_jure_county = {
-							count >= 4
-							holder = scope:attacker
-						}
-					}
-					save_scope_as = duchy_to_grant
-				}
-			}
-			else_if = {
-				limit = {
-					any_in_list = {
-						list = overrun_duchies
-						#Forgive me for how stupid this is
-						any_de_jure_county = {
-							count >= 3
-							holder = scope:attacker
-						}
-					}
-				}
-				random_in_list = {
-					list = overrun_duchies
-					limit = {
-						any_de_jure_county = {
-							count >= 3
-							holder = scope:attacker
-						}
-					}
-					save_scope_as = duchy_to_grant
-				}
-			}
-			else = {
-				random_in_list = {
-					list = overrun_duchies
-					save_scope_as = duchy_to_grant
-				}
-			}
-			#Choose best county
-			scope:duchy_to_grant = {
-				if = {
-					limit = {
-						title_capital_county = {
-							holder = scope:attacker
-						}
-					}
-					title_capital_county = {
-						save_scope_as = title_to_grant
-					}
-				}
-				else = {
-					ordered_de_jure_county = {
-						order_by = development_level
-						limit = {
-							holder = scope:attacker
-						}
-						save_scope_as = title_to_grant
-					}
-				}
-			}
-		}
-		#Counts
-		else = {
-			ordered_in_list = {
-				order_by = development_level
-				list = overrun_counties
-				save_scope_as = title_to_grant
-			}
-		}
-		#Choose a vassal
-		# Warcraft
-		scope:title_gainer = {
-			create_title_and_vassal_change = {
-				type = granted
-				save_scope_as = title_change
-			}
-			scope:title_to_grant = {
-				change_title_holder = {
-					holder = scope:title_gainer
-					change = scope:title_change
-				}
-			}
-			resolve_title_and_vassal_change = scope:title_change
-			#Add duchy if they're getting one
-			if = {
-				limit = {
-					exists = scope:duchy_to_grant
-				}
-				create_title_and_vassal_change = {
-					type = granted
-					save_scope_as = title_change
-				}
-				scope:duchy_to_grant = {
-					change_title_holder = {
-						holder = scope:title_gainer
-						change = scope:title_change
-					}
-				}
-				resolve_title_and_vassal_change = scope:title_change
-			}
-			#If they got a duchy, can bring over an existing vassal as a vassal
-			if = {
-				limit = {
-					exists = scope:duchy_to_grant
-					scope:duchy_to_grant = {
-						any_de_jure_county = {
-							holder = scope:attacker
-							is_in_list = overrun_counties
-						}
-					}
-					any_vassal = {
-						highest_held_title_tier >= tier_county
-						NOT = {
-							any_held_title = {
-								kingdom = scope:target
-							}
-						}
-						mpo_overrunning_willing_vassal_trigger = yes
-					}
-				}
-				scope:duchy_to_grant = {
-					random_de_jure_county = {
-						limit = {
-							holder = scope:attacker
-							is_in_list = overrun_counties
-						}
-						save_scope_as = undervassal_county
-					}
-				}
-				ordered_vassal = {
-					order_by = max_military_strength
-					limit = {
-						highest_held_title_tier >= tier_county
-						NOT = {
-							any_held_title = {
-								kingdom = scope:target
-							}
-						}
-						mpo_overrunning_willing_vassal_trigger = yes
-					}
-					save_scope_as = undervassal
-					
-					#Give up nomadic titles
-					if = {
-						limit = {
-							NOT = {
-								scope:undervassal_county = {
-									any_county_province = {
-										OR = {
-											has_holding_type = nomad_holding
-											has_holding_type = herder_holding
-										}
-									}
-								}
-							}
-						}
-						mpo_overrunning_ending_nomadism_effect = yes
-					}
-					#Nomads should still move
-					else = {
-						hidden_effect = {
-							give_domain_to_herders = yes
-						}
-					}
-					#Change government to match attacker
-					scope:undervassal = {
-						if = {
-							limit = {
-								scope:title_to_grant = {
-									any_county_province = {
-										OR = {
-											has_holding_type = nomad_holding
-											has_holding_type = herder_holding
-										}
-									}
-								}
-							}
-							#Do nothing, they're still nomadic
-						}
-						else_if = {
-							limit = {
-								scope:undervassal_county = {
-									any_county_province = {
-										has_holding_type = tribal_holding
-									}
-								}
-							}
-							nomad_convert_people_to_tribe_effect = yes
-						}
-						else_if = {
-							limit = {
-								scope:undervassal = {
-									OR = { # Warcraft
-										#Personal reasons to go clan
-										faith = { like_islam_religion_trigger = yes }
-										culture ?= {
-											clan_government_primary_heritage_trigger = yes
-										}
-										#county and liege are clan
-										AND = {
-											scope:title_to_grant = {
-												OR = {
-													faith = { like_islam_religion_trigger = yes }
-													culture = {
-														clan_government_primary_heritage_trigger = yes
-													}
-												}
-											}
-											scope:attacker = {
-												government_has_flag = government_is_clan
-											}
-										}
-									}
-								}
-							}
-							nomad_convert_people_to_clan_effect = yes
-						}
-						else = {
-							nomad_convert_people_to_feudal_effect = yes
-						}
-					}
-					#Have to re-add them as a vassal probably
-					create_title_and_vassal_change = {
-						type = granted
-						save_scope_as = change
-						add_claim_on_loss = no
-					}
-					change_liege = {
-						liege = scope:undervassal_county.duchy.holder
-						change = scope:change
-					}
-					resolve_title_and_vassal_change = scope:change
+#mpo_overrunning_vassal_title_distribution_effect = { # Warcraft TODO
+#	every_held_title = {
+#		limit = {
+#			tier = tier_county
+#			any_this_title_or_de_jure_above = {
+#				tier = tier_duchy
+#				NOT = {
+#					this = scope:new_capital_duchy
+#				}
+#			}
+#		}
+#		add_to_list = overrun_counties
+#	}
+#	scope:target = {
+#		every_direct_de_jure_vassal_title = {
+#			limit = {
+#				tier = tier_duchy
+#				NOT = {
+#					this = scope:new_capital_duchy
+#				}
+#				any_de_jure_county = {
+#					count >= 2
+#					holder = scope:attacker
+#				}
+#				OR = {
+#					NOT = { exists = holder }
+#					holder.top_liege = scope:defender
+#					holder.top_liege = scope:attacker
+#				}
+#			}
+#			add_to_list = overrun_duchies
+#		}
+#	}
+#	#Distribute all counties
+#	while = {
+#		limit = {
+#			any_in_list = {
+#				list = overrun_counties
+#				holder = scope:attacker
+#			}
+#			any_in_list = {
+#				list = potential_overrunning_vassals
+#				NOT = {
+#					has_character_flag = got_overrun_title
+#				}
+#			}
+#		}
+#		#Is a duchy available?
+#		if = {
+#			limit = {
+#				any_in_list = {
+#					list = overrun_duchies
+#					any_de_jure_county = {
+#						holder = scope:attacker
+#					}
+#				}
+#			}
+#			#Grant biggest duchy available
+#			if = {
+#				limit = {
+#					any_in_list = {
+#						list = overrun_duchies
+#						#Forgive me for how stupid this is
+#						any_de_jure_county = {
+#							count >= 5
+#							holder = scope:attacker
+#						}
+#					}
+#				}
+#				random_in_list = {
+#					list = overrun_duchies
+#					limit = {
+#						any_de_jure_county = {
+#							count >= 5
+#							holder = scope:attacker
+#						}
+#					}
+#					save_scope_as = duchy_to_grant
+#				}
+#			}
+#			else_if = {
+#				limit = {
+#					any_in_list = {
+#						list = overrun_duchies
+#						#Forgive me for how stupid this is
+#						any_de_jure_county = {
+#							count >= 4
+#							holder = scope:attacker
+#						}
+#					}
+#				}
+#				random_in_list = {
+#					list = overrun_duchies
+#					limit = {
+#						any_de_jure_county = {
+#							count >= 4
+#							holder = scope:attacker
+#						}
+#					}
+#					save_scope_as = duchy_to_grant
+#				}
+#			}
+#			else_if = {
+#				limit = {
+#					any_in_list = {
+#						list = overrun_duchies
+#						#Forgive me for how stupid this is
+#						any_de_jure_county = {
+#							count >= 3
+#							holder = scope:attacker
+#						}
+#					}
+#				}
+#				random_in_list = {
+#					list = overrun_duchies
+#					limit = {
+#						any_de_jure_county = {
+#							count >= 3
+#							holder = scope:attacker
+#						}
+#					}
+#					save_scope_as = duchy_to_grant
+#				}
+#			}
+#			else = {
+#				random_in_list = {
+#					list = overrun_duchies
+#					save_scope_as = duchy_to_grant
+#				}
+#			}
+#			#Choose best county
+#			scope:duchy_to_grant = {
+#				if = {
+#					limit = {
+#						title_capital_county = {
+#							holder = scope:attacker
+#						}
+#					}
+#					title_capital_county = {
+#						save_scope_as = title_to_grant
+#					}
+#				}
+#				else = {
+#					ordered_de_jure_county = {
+#						order_by = prosperity_level
+#						limit = {
+#							holder = scope:attacker
+#						}
+#						save_scope_as = title_to_grant
+#					}
+#				}
+#			}
+#		}
+#		#Counts
+#		else = {
+#			ordered_in_list = {
+#				order_by = prosperity_level
+#				list = overrun_counties
+#				save_scope_as = title_to_grant
+#			}
+#		}
+#		#Choose a vassal
+#		ordered_in_list = {
+#			list = potential_overrunning_vassals
+#			limit = {
+#				NOT = {
+#					has_character_flag = got_overrun_title
+#				}
+#			}
+#			order_by = max_military_strength
+#			save_scope_as = title_gainer
+#			#Add character flag - they should be done
+#			add_character_flag = got_overrun_title
+#
+#			#tributaries go
+#			hidden_effect = {
+#				every_tributary = {
+#					custom = custom.every_tributary
+#					end_tributary = yes
+#				}
+#			}
+#
+#			#Give up nomadic titles
+#			if = {
+#				limit = {
+#					NOT = {
+#						scope:title_to_grant = {
+#							any_county_province = {
+#								OR = {
+#									has_holding_type = nomad_holding
+#									has_holding_type = herder_holding
+#								}
+#							}
+#						}
+#					}
+#				}
+#				mpo_overrunning_ending_nomadism_effect = yes
+#			}
+#			#Nomads should still move
+#			else = {
+#				hidden_effect = {
+#					give_domain_to_herders = yes
+#				}
+#			}
+#		}
+#		scope:title_gainer = {
+#			create_title_and_vassal_change = {
+#				type = granted
+#				save_scope_as = title_change
+#			}
+#			scope:title_to_grant = {
+#				change_title_holder = {
+#					holder = scope:title_gainer
+#					change = scope:title_change
+#				}
+#			}
+#			resolve_title_and_vassal_change = scope:title_change
+#			#Add duchy if they're getting one
+#			if = {
+#				limit = {
+#					exists = scope:duchy_to_grant
+#				}
+#				create_title_and_vassal_change = {
+#					type = granted
+#					save_scope_as = title_change
+#				}
+#				scope:duchy_to_grant = {
+#					change_title_holder = {
+#						holder = scope:title_gainer
+#						change = scope:title_change
+#					}
+#				}
+#				resolve_title_and_vassal_change = scope:title_change
+#			}
+#			#If they got a duchy, can bring over an existing vassal as a vassal
+#			if = {
+#				limit = {
+#					exists = scope:duchy_to_grant
+#					scope:duchy_to_grant = {
+#						any_de_jure_county = {
+#							holder = scope:attacker
+#							is_in_list = overrun_counties
+#						}
+#					}
+#					any_vassal = {
+#						highest_held_title_tier >= tier_county
+#						NOT = {
+#							any_held_title = {
+#								kingdom = scope:target
+#							}
+#						}
+#						mpo_overrunning_willing_vassal_trigger = yes
+#					}
+#				}
+#				scope:duchy_to_grant = {
+#					random_de_jure_county = {
+#						limit = {
+#							holder = scope:attacker
+#							is_in_list = overrun_counties
+#						}
+#						save_scope_as = undervassal_county
+#					}
+#				}
+#				ordered_vassal = {
+#					order_by = max_military_strength
+#					limit = {
+#						highest_held_title_tier >= tier_county
+#						NOT = {
+#							any_held_title = {
+#								kingdom = scope:target
+#							}
+#						}
+#						mpo_overrunning_willing_vassal_trigger = yes
+#					}
+#					save_scope_as = undervassal
+#
+#					#Give up nomadic titles
+#					if = {
+#						limit = {
+#							NOT = {
+#								scope:undervassal_county = {
+#									any_county_province = {
+#										OR = {
+#											has_holding_type = nomad_holding
+#											has_holding_type = herder_holding
+#										}
+#									}
+#								}
+#							}
+#						}
+#						mpo_overrunning_ending_nomadism_effect = yes
+#					}
+#					#Nomads should still move
+#					else = {
+#						hidden_effect = {
+#							give_domain_to_herders = yes
+#						}
+#					}
+#					#Change government to match attacker
+#					scope:undervassal = {
+#						if = {
+#							limit = {
+#								scope:title_to_grant = {
+#									any_county_province = {
+#										OR = {
+#											has_holding_type = nomad_holding
+#											has_holding_type = herder_holding
+#										}
+#									}
+#								}
+#							}
+#							#Do nothing, they're still nomadic
+#						}
+#						else_if = {
+#							limit = {
+#								scope:undervassal_county = {
+#									any_county_province = {
+#										has_holding_type = tribal_holding
+#									}
+#								}
+#							}
+#							nomad_convert_people_to_tribe_effect = yes
+#						}
+#						else_if = {
+#							limit = {
+#								scope:undervassal = {
+#									OR = {
+#										#Personal reasons to go clan
+#										ep3_is_clan_inclined_trigger = yes
+#										#county and liege are clan
+#										AND = {
+#											scope:title_to_grant = {
+#												ep3_is_clan_inclined_trigger = yes
+#											}
+#											scope:attacker = {
+#												government_has_flag = government_is_clan
+#											}
+#										}
+#									}
+#								}
+#							}
+#							nomad_convert_people_to_clan_effect = yes
+#						}
+#						else = {
+#							nomad_convert_people_to_feudal_effect = yes
+#						}
+#					}
+#					#Have to re-add them as a vassal probably
+#					create_title_and_vassal_change = {
+#						type = granted
+#						save_scope_as = change
+#						add_claim_on_loss = no
+#					}
+#					change_liege = {
+#						liege = scope:undervassal_county.duchy.holder
+#						change = scope:change
+#					}
+#					resolve_title_and_vassal_change = scope:change
+#
+#					#Give them their county
+#					create_title_and_vassal_change = {
+#						type = granted
+#						save_scope_as = title_change_2
+#					}
+#					scope:title_to_grant = {
+#						change_title_holder = {
+#							holder = scope:undervassal
+#							change = scope:title_change_2
+#						}
+#					}
+#					resolve_title_and_vassal_change = scope:title_change_2
+#				}
+#			}
+#		}
+#		#Change government
+#		scope:attacker = {
+#			if = {
+#				limit = {
+#					scope:title_to_grant = {
+#						any_county_province = {
+#							OR = {
+#								has_holding_type = nomad_holding
+#								has_holding_type = herder_holding
+#							}
+#						}
+#					}
+#				}
+#				#Do nothing, they're still nomadic
+#			}
+#			else_if = {
+#				limit = {
+#					scope:title_to_grant = {
+#						any_county_province = {
+#							has_holding_type = tribal_holding
+#						}
+#					}
+#				}
+#				scope:title_gainer = {
+#					nomad_convert_people_to_tribe_effect = yes
+#				}
+#			}
+#			else_if = {
+#				limit = {
+#					scope:title_gainer = {
+#						OR = {
+#							#Personal reasons to go clan
+#							ep3_is_clan_inclined_trigger = yes
+#							#county and liege are clan
+#							AND = {
+#								scope:title_to_grant = {
+#									ep3_is_clan_inclined_trigger = yes
+#								}
+#								scope:attacker = {
+#									government_has_flag = government_is_clan
+#								}
+#							}
+#						}
+#					}
+#				}
+#				scope:title_gainer = {
+#					nomad_convert_people_to_clan_effect = yes
+#				}
+#			}
+#			else = {
+#				scope:title_gainer = {
+#					nomad_convert_people_to_feudal_effect = yes
+#				}
+#			}
+#		}
+#
+#		#Have to re-add them as a vassal probably
+#		scope:title_gainer = {
+#			if = {
+#				limit = {
+#					NOT = {
+#						liege = scope:attacker
+#					}
+#				}
+#				create_title_and_vassal_change = {
+#					type = granted
+#					save_scope_as = change
+#					add_claim_on_loss = no
+#				}
+#				change_liege = {
+#					liege = scope:attacker
+#					change = scope:change
+#				}
+#				resolve_title_and_vassal_change = scope:change
+#			}
+#		}
+#
+#		#Remove chosen titles from list
+#		scope:duchy_to_grant ?= {
+#			remove_from_list = overrun_duchies
+#		}
+#		scope:title_to_grant = {
+#			remove_from_list = overrun_counties
+#		}
+#		scope:undervassal_county ?= {
+#			remove_from_list = overrun_counties
+#		}
+#		if = {
+#			limit = {
+#				exists = scope:duchy_to_grant
+#			}
+#			clear_saved_scope = duchy_to_grant
+#		}
+#	}
+#	#ASSIGN VASSALS TO DUKES
+#	every_vassal = {
+#		limit = {
+#			highest_held_title_tier = tier_county
+#			primary_title = {
+#				kingdom = scope:target
+#				any_this_title_or_de_jure_above = {
+#					tier = tier_duchy
+#					exists = holder
+#					NOT = {
+#						holder = scope:attacker
+#					}
+#					holder.top_liege = scope:attacker
+#				}
+#			}
+#		}
+#		#Have to re-add them as a vassal probably
+#		create_title_and_vassal_change = {
+#			type = granted
+#			save_scope_as = change
+#			add_claim_on_loss = no
+#		}
+#		change_liege = {
+#			liege = primary_title.duchy.holder
+#			change = scope:change
+#		}
+#		resolve_title_and_vassal_change = scope:change
+#	}
+#
+#	#GIVE DUKES THE REST OF THEIR COUNTIES FROM ATTACKER
+#	every_held_title = {
+#		limit = {
+#			tier = tier_county
+#			kingdom = scope:target
+#			any_this_title_or_de_jure_above = {
+#				tier = tier_duchy
+#				exists = holder
+#				NOT = {
+#					holder = scope:attacker
+#				}
+#				holder = {
+#					is_vassal_or_below_of = scope:attacker
+#				}
+#			}
+#		}
+#		scope:attacker = {
+#			create_title_and_vassal_change = {
+#				type = granted
+#				save_scope_as = title_change
+#			}
+#		}
+#		change_title_holder = {
+#			holder = duchy.holder
+#			change = scope:title_change
+#		}
+#		scope:attacker = {
+#			resolve_title_and_vassal_change = scope:title_change
+#		}
+#	}
+#	#Get rid of this now-useless flag
+#	#every_vassal = {
+#	#	limit = {
+#	#		has_character_flag = got_overrun_title
+#	#	}
+#	#	remove_character_flag = got_overrun_title
+#	#}
+#}
 
-					#Give them their county
-					create_title_and_vassal_change = {
-						type = granted
-						save_scope_as = title_change_2
-					}
-					scope:title_to_grant = {
-						change_title_holder = {
-							holder = scope:undervassal
-							change = scope:title_change_2
-						}
-					}
-					resolve_title_and_vassal_change = scope:title_change_2
-				}
-			}
-		}
-		#Change government
-		scope:attacker = {
-			if = {
-				limit = {
-					scope:title_to_grant = {
-						any_county_province = {
-							OR = {
-								has_holding_type = nomad_holding
-								has_holding_type = herder_holding
-							}
-						}
-					}
-				}
-				#Do nothing, they're still nomadic
-			}
-			else_if = {
-				limit = {
-					scope:title_to_grant = {
-						any_county_province = {
-							has_holding_type = tribal_holding
-						}
-					}
-				}
-				scope:title_gainer = {
-					nomad_convert_people_to_tribe_effect = yes
-				}
-			}
-			else_if = {
-				limit = {
-					scope:title_gainer = {
-						OR = {
-							#Personal reasons to go clan
-							faith = { like_islam_religion_trigger = yes }
-							culture = {
-								clan_government_primary_heritage_trigger = yes
-							}
-							#county and liege are clan
-							AND = {
-								scope:title_to_grant = {
-									OR = {
-										faith = { like_islam_religion_trigger = yes }
-										culture = {
-											clan_government_primary_heritage_trigger = yes
-										}
-									}
-								}
-								scope:attacker = {
-									government_has_flag = government_is_clan
-								}
-							}
-						}
-					}
-				}
-				scope:title_gainer = {
-					nomad_convert_people_to_clan_effect = yes
-				}
-			}
-			else = {
-				scope:title_gainer = {
-					nomad_convert_people_to_feudal_effect = yes
-				}
-			}
-		}
-		
-		#Have to re-add them as a vassal probably
-		scope:title_gainer = {
-			if = {
-				limit = {
-					NOT = {
-						liege = scope:attacker
-					}
-				}
-				create_title_and_vassal_change = {
-					type = granted
-					save_scope_as = change
-					add_claim_on_loss = no
-				}
-				change_liege = {
-					liege = scope:attacker
-					change = scope:change
-				}
-				resolve_title_and_vassal_change = scope:change
-			}
-		}
-		
-		#Remove chosen titles from list
-		scope:duchy_to_grant ?= {
-			remove_from_list = overrun_duchies
-		}
-		scope:title_to_grant = {
-			remove_from_list = overrun_counties
-		}
-		scope:undervassal_county ?= {
-			remove_from_list = overrun_counties
-		}
-		if = {
-			limit = {
-				exists = scope:duchy_to_grant
-			}
-			clear_saved_scope = duchy_to_grant
-		}
-	}
-	#ASSIGN VASSALS TO DUKES
-	every_vassal = {
-		limit = {
-			highest_held_title_tier = tier_county
-			primary_title = {
-				kingdom = scope:target
-				any_this_title_or_de_jure_above = {
-					tier = tier_duchy
-					exists = holder
-					NOT = {
-						holder = scope:attacker
-					}
-					holder.top_liege = scope:attacker
-				}
-			}
-		}
-		#Have to re-add them as a vassal probably
-		create_title_and_vassal_change = {
-			type = granted
-			save_scope_as = change
-			add_claim_on_loss = no
-		}
-		change_liege = {
-			liege = primary_title.duchy.holder
-			change = scope:change
-		}
-		resolve_title_and_vassal_change = scope:change
-	}
-	
-	#GIVE DUKES THE REST OF THEIR COUNTIES FROM ATTACKER
-	every_held_title = {
-		limit = {
-			tier = tier_county
-			kingdom = scope:target
-			any_this_title_or_de_jure_above = {
-				tier = tier_duchy
-				exists = holder
-				NOT = {
-					holder = scope:attacker
-				}
-				holder = {
-					is_vassal_or_below_of = scope:attacker
-				}
-			}
-		}
-		scope:attacker = {
-			create_title_and_vassal_change = {
-				type = granted
-				save_scope_as = title_change
-			}
-		}
-		change_title_holder = {
-			holder = duchy.holder
-			change = scope:title_change
-		}
-		scope:attacker = {
-			resolve_title_and_vassal_change = scope:title_change
-		}
-	}
-	#Get rid of this now-useless flag
-	#every_vassal = {
-	#	limit = {
-	#		has_character_flag = got_overrun_title
-	#	}
-	#	remove_character_flag = got_overrun_title
-	#}
-}
-
-mpo_duchy_overrunning_vassal_title_distribution_effect = {
-	#All counties but capital county are up for grabs
-	every_held_title = {
-		limit = {
-			tier = tier_county
-			NOT = {
-				this = scope:attacker.capital_county
-			}
-		}
-		add_to_list = overrun_counties
-	}
-	#Distribute all counties
-	while = {
-		limit = {
-			any_in_list = {
-				list = overrun_counties
-				holder = scope:attacker
-			}
-			# Warcraft
-		}
-		ordered_in_list = {
-			order_by = development_level
-			list = overrun_counties
-			save_scope_as = title_to_grant
-		}
-		#Choose a vassal
-		# Warcraft
-		scope:title_gainer = {
-			create_title_and_vassal_change = {
-				type = granted
-				save_scope_as = title_change
-			}
-			scope:title_to_grant = {
-				change_title_holder = {
-					holder = scope:title_gainer
-					change = scope:title_change
-				}
-			}
-			resolve_title_and_vassal_change = scope:title_change
-			#Add duchy if they're getting one
-			if = {
-				limit = {
-					exists = scope:duchy_to_grant
-				}
-				create_title_and_vassal_change = {
-					type = granted
-					save_scope_as = title_change
-				}
-				scope:duchy_to_grant = {
-					change_title_holder = {
-						holder = scope:title_gainer
-						change = scope:title_change
-					}
-				}
-				resolve_title_and_vassal_change = scope:title_change
-			}
-		}
-		#Change government
-		scope:attacker = {
-			if = {
-				limit = {
-					scope:title_to_grant = {
-						any_county_province = {
-							OR = {
-								has_holding_type = nomad_holding
-								has_holding_type = herder_holding
-							}
-						}
-					}
-				}
-				#Do nothing, they're still nomadic
-			}
-			else_if = {
-				limit = {
-					scope:title_to_grant = {
-						any_county_province = {
-							has_holding_type = tribal_holding
-						}
-					}
-				}
-				scope:title_gainer = {
-					nomad_convert_people_to_tribe_effect = yes
-				}
-			}
-			else_if = {
-				limit = {
-					scope:title_gainer = {
-						OR = {
-							# Warcraft
-							faith = { like_islam_religion_trigger = yes }
-							culture = {
-								OR = {
-									like_heritage_arabic_trigger = yes
-									like_heritage_iranian_trigger = yes
-								}
-							}
-							#county and liege are clan
-							AND = {
-								scope:title_to_grant = {
-									OR = {#
-										faith = { like_islam_religion_trigger = yes }
-										culture = {
-											OR = {
-												like_heritage_arabic_trigger = yes
-												like_heritage_iranian_trigger = yes
-											}
-										}
-									}
-								}
-								scope:attacker = {
-									government_has_flag = government_is_clan
-								}
-							}
-						}
-					}
-				}
-				scope:title_gainer = {
-					nomad_convert_people_to_clan_effect = yes
-				}
-			}
-			else = {
-				scope:title_gainer = {
-					nomad_convert_people_to_feudal_effect = yes
-				}
-			}
-		}
-		
-		#Have to re-add them as a vassal probably
-		scope:title_gainer = {
-			if = {
-				limit = {
-					NOT = {
-						liege = scope:attacker
-					}
-				}
-				create_title_and_vassal_change = {
-					type = granted
-					save_scope_as = change
-					add_claim_on_loss = no
-				}
-				change_liege = {
-					liege = scope:attacker
-					change = scope:change
-				}
-				resolve_title_and_vassal_change = scope:change
-			}
-		}
-		
-		#Remove chosen titles from list
-		scope:title_to_grant = {
-			remove_from_list = overrun_counties
-		}
-		scope:undervassal_county ?= {
-			remove_from_list = overrun_counties
-		}
-	}
-	#Get rid of this now-useless flag
-	#every_vassal = {
-	#	limit = {
-	#		has_character_flag = got_overrun_title
-	#	}
-	#	remove_character_flag = got_overrun_title
-	#}
-}
+#mpo_duchy_overrunning_vassal_title_distribution_effect = { # Warcraft TODO
+#	#All counties but capital county are up for grabs
+#	every_held_title = {
+#		limit = {
+#			tier = tier_county
+#			NOT = {
+#				this = scope:attacker.capital_county
+#			}
+#		}
+#		add_to_list = overrun_counties
+#	}
+#	#Distribute all counties
+#	while = {
+#		limit = {
+#			any_in_list = {
+#				list = overrun_counties
+#				holder = scope:attacker
+#			}
+#			# Warcraft
+#		}
+#		ordered_in_list = {
+#			order_by = prosperity_level
+#			list = overrun_counties
+#			save_scope_as = title_to_grant
+#		}
+#		#Choose a vassal
+#		# Warcraft
+#		scope:title_gainer = {
+#			create_title_and_vassal_change = {
+#				type = granted
+#				save_scope_as = title_change
+#			}
+#			scope:title_to_grant = {
+#				change_title_holder = {
+#					holder = scope:title_gainer
+#					change = scope:title_change
+#				}
+#			}
+#			resolve_title_and_vassal_change = scope:title_change
+#			#Add duchy if they're getting one
+#			if = {
+#				limit = {
+#					exists = scope:duchy_to_grant
+#				}
+#				create_title_and_vassal_change = {
+#					type = granted
+#					save_scope_as = title_change
+#				}
+#				scope:duchy_to_grant = {
+#					change_title_holder = {
+#						holder = scope:title_gainer
+#						change = scope:title_change
+#					}
+#				}
+#				resolve_title_and_vassal_change = scope:title_change
+#			}
+#		}
+#		#Change government
+#		scope:attacker = {
+#			if = {
+#				limit = {
+#					scope:title_to_grant = {
+#						any_county_province = {
+#							OR = {
+#								has_holding_type = nomad_holding
+#								has_holding_type = herder_holding
+#							}
+#						}
+#					}
+#				}
+#				#Do nothing, they're still nomadic
+#			}
+#			else_if = {
+#				limit = {
+#					scope:title_to_grant = {
+#						any_county_province = {
+#							has_holding_type = tribal_holding
+#						}
+#					}
+#				}
+#				scope:title_gainer = {
+#					nomad_convert_people_to_tribe_effect = yes
+#				}
+#			}
+#			else_if = {
+#				limit = {
+#					scope:title_gainer = {
+#						OR = {
+#							#Personal reasons to go clan
+#							ep3_is_clan_inclined_trigger = yes
+#							#county and liege are clan
+#							AND = {
+#								scope:title_to_grant = {
+#									ep3_is_clan_inclined_trigger = yes
+#								}
+#								scope:attacker = {
+#									government_has_flag = government_is_clan
+#								}
+#							}
+#						}
+#					}
+#				}
+#				scope:title_gainer = {
+#					nomad_convert_people_to_clan_effect = yes
+#				}
+#			}
+#			else = {
+#				scope:title_gainer = {
+#					nomad_convert_people_to_feudal_effect = yes
+#				}
+#			}
+#		}
+#
+#		#Have to re-add them as a vassal probably
+#		scope:title_gainer = {
+#			if = {
+#				limit = {
+#					NOT = {
+#						liege = scope:attacker
+#					}
+#				}
+#				create_title_and_vassal_change = {
+#					type = granted
+#					save_scope_as = change
+#					add_claim_on_loss = no
+#				}
+#				change_liege = {
+#					liege = scope:attacker
+#					change = scope:change
+#				}
+#				resolve_title_and_vassal_change = scope:change
+#			}
+#		}
+#
+#		#Remove chosen titles from list
+#		scope:title_to_grant = {
+#			remove_from_list = overrun_counties
+#		}
+#		scope:undervassal_county ?= {
+#			remove_from_list = overrun_counties
+#		}
+#	}
+#	#Get rid of this now-useless flag
+#	#every_vassal = {
+#	#	limit = {
+#	#		has_character_flag = got_overrun_title
+#	#	}
+#	#	remove_character_flag = got_overrun_title
+#	#}
+#}
 
 mpo_overrunning_ending_nomadism_effect = {
 	#Wrap up being a nomad
@@ -3805,6 +3941,39 @@ nomad_convert_herds_to_gold_special_troops_effect = {
 			}
 		}
 	}
+}
+
+
+settle_the_people_vassal_effect = {
+	nomad_domicile_refund_effect = yes
+	nomad_convert_herds_to_gold_special_troops_effect = yes
+	if = {
+		limit = {
+			any_held_title = {
+				is_nomad_title = yes
+			}
+		}
+		every_held_title = {
+			limit = {
+				is_nomad_title = yes
+			}
+			root = {
+				destroy_title = prev
+			}
+		}
+	}
+	if = {
+		limit = {
+			scope:new_capital.title_province = {
+				has_holding_type = tribal_holding
+			}
+		}
+		assign_tribal_governments_effect = yes
+	}
+	else = {
+		assign_feudal_governments_effect = yes
+	}
+	change_authority_effect = { CHANGE = 1 }
 }
 
 #set_throatsinging_style_effect = {
@@ -3949,7 +4118,7 @@ mpo_save_potential_blood_brother_war_allies_effect = {
 					mpo_valid_for_blood_brotherhood_trigger = yes
 				}
 				add_to_list = attacker_war_allies_list
-				
+
 			}
 			while = {
 				limit = {
@@ -4391,7 +4560,7 @@ make_blood_brother_save_common_enemy_effect = {
 	#You have a house feud against someone recipient is also opposed to
 	else_if = {
 		limit = {
-			
+
 			exists = house.house_head
 			exists = scope:recipient.house
 			NOT = {
@@ -4729,12 +4898,14 @@ mpo_confederation_join_defensive_war_effect = {
 				highest_held_title_tier >= tier_county
 				NOR = {
 					is_at_war_with = scope:defender
+					is_at_war_with = scope:attacker # Cannot join a second war against them
 					is_allied_to = scope:attacker
 					is_imprisoned_by = scope:defender
 					is_imprisoned_by = scope:attacker
 					is_defender_in_war = scope:war
 					is_attacker_in_war = scope:war
 				}
+				can_confederation_member_join_war_against = scope:attacker
 			}
 			scope:war = {
 				add_defender = prev
@@ -4763,7 +4934,6 @@ confederation_migration_notification_effect = {
 		type = msg_broken_confederation
 		title = msg_broken_confederation_migration_root
 		desc = msg_broken_confederation_migration_root_desc
-		left_icon = confederation
 	}
 	add_character_flag = {
 		flag = migrating_from_confederation
@@ -4777,6 +4947,7 @@ summon_three_fair_courtiers_effect = {
 		employer = scope:root_scope
 		template = $NOMAD_TEMPLATE_CHARACTER$
 		faith = root.location.faith
+		rite = root.location.rite
 		culture = root.location.culture
 		after_creation = {
 			add_to_list = three_fair_courtiers_list
@@ -4786,6 +4957,7 @@ summon_three_fair_courtiers_effect = {
 		employer = scope:root_scope
 		template = $NOMAD_TEMPLATE_CHARACTER$
 		faith = root.location.faith
+		rite = root.location.rite
 		culture = root.location.culture
 		after_creation = {
 			add_to_list = three_fair_courtiers_list
@@ -4795,6 +4967,7 @@ summon_three_fair_courtiers_effect = {
 		employer = scope:root_scope
 		template = $NOMAD_TEMPLATE_CHARACTER$
 		faith = root.location.faith
+		rite = root.location.rite
 		culture = root.location.culture
 		after_creation = {
 			add_to_list = three_fair_courtiers_list
@@ -4808,6 +4981,7 @@ summon_three_fair_courtiers_effect = {
 		}
 		every_in_list = {
 			list = three_fair_courtiers_list
+			save_scope_as = new_commander
 			assign_random_nickname_effect = yes
 			if = {
 				limit = {
@@ -4823,7 +4997,6 @@ summon_three_fair_courtiers_effect = {
 				flag = blocked_from_leaving
 				years = 25
 			}
-			save_scope_as = new_commander # for the localization
 			scope:root_scope = {
 				send_interface_message = {
 					title = nomad_character_recruited.t
@@ -4865,9 +5038,9 @@ mpo_war_vassal_tributary_effect = {
 			}
 		}
 
-		holder ?= { 
+		holder ?= {
 			add_to_list = target_holder
-			save_scope_as = temp_de_jure_liege 
+			save_scope_as = temp_de_jure_liege
 		}
 		add_hook_from_temp_de_jure_liege_to_attacker = yes
 	}
@@ -4956,7 +5129,7 @@ mpo_war_vassal_tributary_effect = {
 		}
 		remove_from_list = target_titles
 	}
-	
+
 	save_scope_value_as = {
 		name = cb_prestige_factor
 		value = {
@@ -4979,6 +5152,7 @@ mpo_war_vassal_tributary_effect = {
 				holder = {
 					government_has_flag = government_is_herder
 					is_tributary = no
+					is_independent_ruler = yes
 				}
 			}
 			hidden_effect = {
@@ -5194,8 +5368,8 @@ mpo_yearly_dynasty_of_many_khans_effect = {
 				}
 				add_dynasty_prestige = root.var:temp_dynn_prestige
 			}
-			remove_variable = temp_dynn_prestige 	
-		}	
+			remove_variable = temp_dynn_prestige
+		}
 	}
 }
 
@@ -5484,7 +5658,7 @@ language_yurt_effect = {
 			multiply = $CHANCE$
 			min = 0
 		}
-		root = {		
+		root = {
 			send_interface_message = {
 				title = language_yurt_effect_tt
 				desc = language_yurt_effect_desc
@@ -5552,7 +5726,7 @@ de_jure_shifting_effect = {
 				type = msg_mpo_de_jure_shifting
 				title = msg_mpo_de_jure_shifting
 				left_icon = root
-				ordered_in_list = { 
+				ordered_in_list = {
 					order_by = {
 						value = 1
 					}
@@ -5560,7 +5734,7 @@ de_jure_shifting_effect = {
 					check_range_bounds = no
 					list = de_jure_shifted_title
 					show_as_tooltip = {
-						set_de_jure_liege_title = root.primary_title 
+						set_de_jure_liege_title = root.primary_title
 					}
 					remove_from_list = de_jure_shifted_title
 				}
@@ -5583,12 +5757,12 @@ omen_yurt_effect = {
 			if = {
 				limit = {
 					exists = scope:improved_child
-				}			
+				}
 				send_interface_message = {
 					title = omen_yurt_effect_tt
 					desc = omen_yurt_effect_desc
 					left_icon = scope:improved_child
-					scope:improved_knight = {
+					scope:improved_child = {
 						random_list = {
 							1 = { add_diplomacy_skill = 1 }
 							1 = { add_stewardship_skill = 1 }
@@ -5598,7 +5772,7 @@ omen_yurt_effect = {
 						}
 					}
 				}
-			}	
+			}
 		}
 	}
 }
@@ -5662,18 +5836,18 @@ better_children_yurt_effect = {
 				limit = {
 					exists = scope:yurt_heir
 				}
-			}
-			send_interface_message = {
-				title = better_children_yurt_effect_tt
-				desc = better_children_yurt_effect_desc
-				left_icon = scope:yurt_heir
-				scope:yurt_heir = {
-					random_list = {
-						1 = { add_diplomacy_skill = 1 }
-						1 = { add_stewardship_skill = 1 }
-						1 = { add_intrigue_skill = 1 }
-						1 = { add_learning_skill = 1 }
-						1 = { add_martial_skill = 1 }
+				send_interface_message = {
+					title = better_children_yurt_effect_tt
+					desc = better_children_yurt_effect_desc
+					left_icon = scope:yurt_heir
+					scope:yurt_heir = {
+						random_list = {
+							1 = { add_diplomacy_skill = 1 }
+							1 = { add_stewardship_skill = 1 }
+							1 = { add_intrigue_skill = 1 }
+							1 = { add_learning_skill = 1 }
+							1 = { add_martial_skill = 1 }
+						}
 					}
 				}
 			}
@@ -5758,7 +5932,7 @@ knight_mystical_yurt_effect = {
 			if = {
 				limit = {
 					exists = scope:improved_knight
-				}			
+				}
 				send_interface_message = {
 					title = knight_mystical_yurt_effect_tt
 					desc = knight_mystical_yurt_effect_desc
@@ -5767,7 +5941,7 @@ knight_mystical_yurt_effect = {
 						add_prowess_skill = $PROWESS$
 					}
 				}
-			}	
+			}
 		}
 	}
 }
@@ -5813,7 +5987,7 @@ clean_up_ai_nomad_effect = {
 				liege ?= { is_ai = yes }
 			}
 			is_migrating = no
-			NOT = { exists = involved_activity }
+			is_in_activity = no
 		}
 		domicile.domicile_location = { save_scope_as = place_to_stay }
 		if = {
@@ -5846,7 +6020,7 @@ clean_up_ai_nomad_effect = {
 			}
 			move_to_pool_at = scope:place_to_stay
 		}
-		
+
 		random = {
 			chance = {
 				value = 20
@@ -5868,7 +6042,7 @@ clean_up_ai_nomad_effect = {
 			}
 			if = {
 				limit = {
-					has_dlc_feature = roads_to_power
+					has_playable_adventurer_dlc_trigger = yes
 					is_physically_able_adult = yes
 					exists = location.county
 					ai_can_valid_to_create_laamp_trigger = yes
@@ -5907,7 +6081,7 @@ clean_up_ai_nomad_effect = {
 				}
 			}
 		}
-		
+
 		if = {
 			limit = {
 				scope:nomad_capital_ruler = {
@@ -6047,6 +6221,7 @@ nomadic_heir_cleanup_realm_effect = {
 			save_scope_as = inheritor_char
 		}
 		every_held_title = {
+			title_tier > barony
 			limit = {
 				is_landless_type_title = no
 			}
@@ -6065,11 +6240,9 @@ nomadic_heir_cleanup_realm_effect = {
 					type = swear_fealty
 					save_scope_as = change
 				}
-				scope:recipient = {
-					change_liege = {
-						liege = scope:old_liege
-						change = scope:change
-					}
+				change_liege = {
+					liege = scope:old_liege
+					change = scope:change
 				}
 				resolve_title_and_vassal_change = scope:change
 			}
@@ -6143,9 +6316,9 @@ nomadic_realm_split_effect = {
 		}
 		save_scope_as = new_capital
 	}
-	
+
 	# Mark the capital duchy
-	scope:new_ruler_scope = { 
+	scope:new_ruler_scope = {
 		scope:new_capital = {
 			add_to_list = counties_given_to_sibling
 		}
@@ -6207,7 +6380,7 @@ nomadic_realm_split_effect = {
 					add_to_list = duchies_given_to_sibling
 					if = {
 						limit = {
-							holder = {
+							holder ?= {
 								top_liege = scope:root_scope
 								primary_title.tier < tier_kingdom
 								NOT = { is_in_list = rulers_transferred }
@@ -6224,7 +6397,7 @@ nomadic_realm_split_effect = {
 						add_to_list = counties_given_to_sibling
 						if = {
 							limit = {
-								holder = {
+								holder ?= {
 									top_liege = scope:root_scope
 									primary_title.tier < tier_kingdom
 									NOT = { is_in_list = rulers_transferred }
@@ -6281,7 +6454,7 @@ nomadic_realm_split_effect = {
 						add_to_list = duchies_given_to_sibling
 						if = {
 							limit = {
-								holder = {
+								holder ?= {
 									top_liege = scope:root_scope
 									primary_title.tier < tier_kingdom
 									NOT = { is_in_list = rulers_transferred }
@@ -6298,7 +6471,7 @@ nomadic_realm_split_effect = {
 							add_to_list = counties_given_to_sibling
 							if = {
 								limit = {
-									holder = {
+									holder ?= {
 										top_liege = scope:root_scope
 										primary_title.tier < tier_kingdom
 										NOT = { is_in_list = rulers_transferred }
@@ -6319,14 +6492,14 @@ nomadic_realm_split_effect = {
 				}
 			}
 		}
-		
+
 		# Hand out the titles properly
 		create_title_and_vassal_change = {
 			type = swear_fealty
 			add_claim_on_loss = yes
 			save_scope_as = change
 		}
-		
+
 		# Give capital + capital duchy
 		scope:capital_duchy = {
 			change_title_holder = {
@@ -6341,7 +6514,7 @@ nomadic_realm_split_effect = {
 				change = scope:change
 			}
 		}
-		
+
 		# Form a new kingdom
 		save_scope_as = founder
 		scope:capital_duchy = {
@@ -6360,7 +6533,7 @@ nomadic_realm_split_effect = {
 			generate_coa = yes
 			set_de_jure_liege_title = scope:root_scope.primary_title.empire
 		}
-		
+
 		# Do everything else
 		every_in_list = {
 			list = counties_given_to_sibling
@@ -6383,10 +6556,8 @@ nomadic_realm_split_effect = {
 			}
 			if = {
 				limit = {
-					NOT = {
-						this = scope:new_ruler_scope
-					}
 					holder = {
+						this != scope:new_ruler_scope
 						liege = scope:root_scope
 						primary_title.tier < tier_kingdom
 					}
@@ -6399,9 +6570,9 @@ nomadic_realm_split_effect = {
 				}
 			}
 		}
-		
+
 		resolve_title_and_vassal_change = scope:change
-			
+
 		every_in_list = {
 			list = duchies_to_de_jure_shift
 			set_de_jure_liege_title = scope:new_kingdom_title
@@ -6445,9 +6616,9 @@ nomadic_realm_split_effect = {
 # 	        }
 # 	        root = {
 # 	            add_gold = medium_gold_value
-# 	            add_prestige = medium_prestige_value         
+# 	            add_prestige = medium_prestige_value
 # 	        }
-# 		}           
+# 		}
 # 	}
 # }
 
@@ -6486,13 +6657,14 @@ mpo_release_herder_land_effect = {
 				location = scope:county_of_origin.title_province
 				culture = scope:county_of_origin.culture
 				faith = scope:county_of_origin.faith
+				rite = scope:county_of_origin.rite
 				gender_female_chance = {
 					if = {
-						limit = { scope:county_of_origin.faith = { has_doctrine = doctrine_gender_male_dominated } }
+						limit = { scope:county_of_origin.rite = { rite_has_doctrine = doctrine_gender_male_dominated } }
 						add = 20
 					}
 					else_if = {
-						limit = { scope:county_of_origin.faith = { has_doctrine = doctrine_gender_female_dominated } }
+						limit = { scope:county_of_origin.rite = { rite_has_doctrine = doctrine_gender_female_dominated } }
 						add = 80
 					}
 					else = {
@@ -6528,5 +6700,69 @@ mpo_release_herder_land_effect = {
 				resolve_title_and_vassal_change = scope:change
 			}
 		}
+	}
+}
+
+take_sub_realm_county_as_new_capital_effect = {
+	if = {
+		limit = {
+			capital_county.title_province = {
+				$EXCLUDE$ = no
+			}
+		}
+		capital_county = {
+			save_scope_as = new_capital
+		}
+	}
+	else = {
+		every_sub_realm_county = {
+			limit = {
+				is_landless_type_title = no
+				title_province = {
+					$EXCLUDE$ = no
+				}
+				# avoid steal player's title
+				trigger_if = {
+					limit = { holder != prev }
+					holder = { is_ai = yes }
+				}
+			}
+			alternative_limit = {
+				is_landless_type_title = no
+				title_province = {
+					$EXCLUDE$ = no
+				}
+			}
+			add_to_list = potential_new_capitals
+		}
+		ordered_in_list = {
+			order_by = title_province.province_size
+			list = potential_new_capitals
+			save_scope_as = new_capital
+		}
+	}
+	if = {
+		limit = {
+			exists = scope:new_capital
+			capital_county != scope:new_capital
+		}
+		if = {
+			limit = {
+				scope:new_capital.holder != root
+			}
+			create_title_and_vassal_change = {
+				type = usurped
+				save_scope_as = change
+				add_claim_on_loss = yes
+			}
+			scope:new_capital = {
+				change_title_holder = {
+					holder = root
+					change = scope:change
+				}
+			}
+			resolve_title_and_vassal_change = scope:change
+		}
+		set_realm_capital = scope:new_capital
 	}
 }

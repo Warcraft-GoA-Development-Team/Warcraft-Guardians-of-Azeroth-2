@@ -17,6 +17,7 @@
 	"constants.fxh"
 	"standardfuncsgfx.fxh"
 	"parallax.fxh"
+	"pdxmesh_vfx.fxh"
 	# MOD(godherja)
 	"GH_portrait_effects.fxh"
 	# END MOD
@@ -1272,6 +1273,20 @@ PixelShader =
 		Output = "PS_COLOR_SSAO"
 		Code
 		[[
+			void DitheredOpacity( in float Opacity, in float2 NoiseCoordinate )
+			{
+				const float4x4 ThresholdMatrix =
+				{
+					0.0588235f, 0.5294117f, 0.1764705f, 0.6470588f,
+					0.7647058f, 0.2941176f, 0.8823529f, 0.4117647f,
+					0.2352941f, 0.7058823f, 0.1176470f, 0.5882352f,
+					0.9411764f, 0.4705882f, 0.8235294f, 0.3529411f
+				};
+				int2 Coordinate = (int2)NoiseCoordinate & 3;
+				float Factor = ThresholdMatrix[Coordinate.x][Coordinate.y];
+				clip( Opacity - Factor );
+			}
+
 			PDX_MAIN
 			{
 				PS_COLOR_SSAO Out;
@@ -1284,9 +1299,13 @@ PixelShader =
 				#else
 					float3 NormalSample = UnpackRRxGNormal( NormalSampleRaw );
 				#endif
-
 			
 				Diffuse.a = PdxMeshApplyOpacity( Diffuse.a, Input.Position.xy, PdxMeshGetOpacity( Input.InstanceIndex ) );
+
+				#ifdef DITHERED_OPACITY
+					DitheredOpacity( Diffuse.a, Input.Position.xz );
+					Diffuse.a = 1.0f;
+				#endif
 
 				#ifdef VARIATIONS_ENABLED
 					float4 SecondColorMask = vec4( 0.0f );
@@ -1310,11 +1329,11 @@ PixelShader =
 				#else
 					#ifdef VARIATIONS_ENABLED
 					// see portrait_user_data.fxh - it explains data layout for userdata
-					// we append hover value after _BodyPartIndex, so
-					// it's a float under index 1 in float4 element of Data array
+						// we append hover value after SCoatOfArmsTileData, so
+						// it's a float under index 2 in float4 element of Data array
 					// if portrait accessory use data layout changes, this will also break
-						static const int USER_DATA_HOVER_SLOT = 25;
-					float AppliedHover = GetUserData( Input.InstanceIndex, USER_DATA_HOVER_SLOT ).g;
+						static const int USER_DATA_HOVER_SLOT = 26;
+						float AppliedHover = GetUserData( Input.InstanceIndex, USER_DATA_HOVER_SLOT ).b;
 					#else
 					// if the effect doesn't have variations and is intended for a court artifact on a pedestal,
 					// then hover data is the only thing set for the entity
@@ -1885,6 +1904,23 @@ PixelShader =
 				Out.Color = float4( Color, Diffuse.a );
 				Out.SSAOColor = float4( 0.0f, 0.0f, 0.0f, Diffuse.a );
 
+				return Out;
+			}
+		]]
+	}
+
+	MainCode PS_mesh_vfx_head_halo_court
+	{
+		Input = "VS_OUTPUT_PDXMESH_VFX"
+		Output = "PS_COLOR_SSAO"
+		Code
+		[[
+			PDX_MAIN
+			{
+				PS_COLOR_SSAO Out;
+
+				Out.Color.a = 0.0f;
+				Out.SSAOColor = float4( 1.0f, 1.0f, 1.0f, 0.0f );
 				return Out;
 			}
 		]]
@@ -2765,7 +2801,31 @@ Effect snap_to_terrain_alpha_to_coverage_selection
 	PixelShader = "PS_noop"
 }
 
+Effect snap_to_terrain_alpha_cutout_selection
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_terrain_blend_selection
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
 Effect sine_flag_animation_selection
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlas_selection
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlas_selection_mapobject
 {
 	VertexShader = "VS_standard"
 	PixelShader = "PS_noop"
@@ -3050,13 +3110,49 @@ Effect snap_to_terrain_alpha_to_coverage
 	PixelShader = "PS_noop"
 }
 
+Effect snap_to_terrain_alpha_cutout
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_terrain_blend
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
 Effect snap_to_terrain_alpha_to_coverage_mapobject
 {
 	VertexShader = "VS_standard"
 	PixelShader = "PS_noop"
 }
 
+Effect snap_to_terrain_alpha_cutout_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_terrain_blend_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
 Effect snap_to_terrain_alpha_to_coverage_selection_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_cutout_selection_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_terrain_blend_selection_mapobject
 {
 	VertexShader = "VS_standard"
 	PixelShader = "PS_noop"
@@ -3092,6 +3188,29 @@ Effect sine_flag_animation
 	PixelShader = "PS_noop"
 }
 
+Effect boat_bob_atlas
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlasShadow
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlas_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlasShadow_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
 
 Effect portrait_anisotropic_hair
 {
@@ -3161,6 +3280,21 @@ Effect tabletop_standard
 }
 
 Effect tabletop_standard_selection
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect mesh_vfx_head_halo
+{
+	VertexShader = "VS_mesh_vfx_standard"
+	PixelShader = "PS_mesh_vfx_head_halo_court"
+	BlendState = "alpha_to_coverage"
+	RasterizerState = "rasterizer_no_culling"
+	Defines = { "BILLBOARD_HALO_MESH" "BILLBOARD_OFFSET_DISTANCE 30.0"}
+}
+
+Effect mesh_vfx_head_halo_selection
 {
 	VertexShader = "VS_standard"
 	PixelShader = "PS_noop"

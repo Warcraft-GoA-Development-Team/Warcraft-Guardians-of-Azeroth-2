@@ -24,26 +24,21 @@ change_to_administrative_holding_effect = {
 	# Structured like this for clean tooltips
 	capital_province = {
 		if = {
-			limit = {
-				OR = {
-					has_holding_type = tribal_holding
-					has_holding_type = herder_holding
-					has_holding_type = nomad_holding
-				}
-			}
+			limit = { holding_is_tribal = yes }
 			county.holder = { custom_tooltip = change_to_administrative_holding_tt }
-			hidden_effect = { set_holding_type = castle_holding }
+			hidden_effect = {
+				holding_pre_feudalize_effect = yes
+				set_holding_type = castle_holding
+			}
 		}
 		county = {
 			if = {
 				limit = { has_county_modifier = mpo_siberian_permafrost_modifier }
 				holder = { custom_tooltip = change_to_administrative_permafrost_tt }
-				hidden_effect = { remove_county_modifier = mpo_siberian_permafrost_modifier }
 			}
 			else_if = {
 				limit = { has_county_modifier = mpo_siberian_permafrost_modifier_bad }
 				holder = { custom_tooltip = change_to_administrative_permafrost_bad_tt }
-				hidden_effect = { remove_county_modifier = mpo_siberian_permafrost_modifier_bad }
 			}
 		}
 	}
@@ -58,40 +53,14 @@ change_to_administrative_effect = {
 	else = {
 		top_liege = { save_scope_as = governor_liege }
 	}
-	# exactly 0 treasury,  i.e. newly get this feature
-	if = {
-		limit = {
-			OR = {
-				has_treasury = no
-				treasury = 0
-			}
-		}
-		save_scope_as = new_treasury
-	}
 	# Set the correct government
 	if = {
 		limit = {
 			OR = {
-				NOT = { government_allows = administrative }
+				NOT = { government_has_mechanic = administrative }
 				AND = {
-					government_allows = administrative
-					scope:governor_liege = { government_has_flag = government_is_japan_administrative }
-					NOT = { government_has_flag = government_is_japan_administrative }
-				}
-				AND = {
-					government_allows = administrative
-					scope:governor_liege = { government_has_flag = government_is_meritocratic }
-					NOT = { government_has_flag = government_is_meritocratic }
-				}
-				AND = {
-					government_allows = administrative
-					scope:governor_liege = { government_has_flag = government_is_celestial }
-					NOT = { government_has_flag = government_is_celestial }
-				}
-				AND = {
-					government_allows = administrative
-					scope:governor_liege = { government_has_flag = government_is_steppe_admin }
-					NOT = { government_has_flag = government_is_steppe_admin }
+					scope:governor_liege = { government_has_mechanic = administrative }
+					government_type != scope:governor_liege.government_type
 				}
 			}
 		}
@@ -106,7 +75,24 @@ change_to_administrative_effect = {
 			save_scope_as = new_admin
 		}
 		# If we are greek, let's ensure we become administrative
-		# Warcraft
+		if = {
+			limit = {
+				NOT = { exists = scope:has_selected_a_government }
+				scope:governor_liege = {
+					this = scope:governor # not vassal of some other admin liege
+					culture = {
+						OR = {
+							this = culture:greek
+							any_parent_culture_or_above = { this = culture:greek }
+						}
+					}
+				}
+			}
+			save_scope_value_as = {
+				name = has_selected_a_government
+				value = flag:administrative
+			}
+		}
 		# Change government
 		# We first check if you have a selected government, then if you are independent, then what your liege has
 		if = { # Ritsuryo
@@ -216,14 +202,12 @@ change_to_administrative_effect = {
 			change_government = meritocratic_government
 		}
 		else = { # Administrative
-			add_character_flag = new_government_is_byz_admin
 			change_to_administrative_holding_effect = yes
 			tgp_domicile_conversion_when_changing_government_type = {
 				NEW_DOMICILE_TYPE = estate
 				NEW_GOVERNMENT_TYPE = administrative_government
 			}
-			change_government = administrative_government 
-			remove_character_flag = new_government_is_byz_admin
+			change_government = administrative_government
 		}
 	}
 	# Set up a noble family title
@@ -232,7 +216,7 @@ change_to_administrative_effect = {
 			primary_title.tier >= min_appointment_tier
 			liege = {
 				scope:governor_liege = this
-				government_allows = administrative
+				government_allows = noble_families
 			}
 			house.house_head = {
 				top_liege = scope:governor_liege
@@ -261,16 +245,6 @@ change_to_administrative_effect = {
 		}
 		domicile ?= {
 			set_up_domicile_estate_effect = yes
-		}
-	}
-	if = {
-		limit = {
-			has_treasury = yes
-			exists = scope:new_treasury  # do not give it mutiple times
-		}
-		add_treasury = {
-			value = gold
-			min = 100
 		}
 	}
 }
@@ -347,11 +321,11 @@ change_to_administrative_interaction_effect = {
 		change_to_administrative_effect = yes
 
 		#And now we also convert all the administrative vassals below so they also match the actor's form of admin.
-		#For non admin sub-vassals the newly converted main vassal can still ask using the same interaction but we 
+		#For non admin sub-vassals the newly converted main vassal can still ask using the same interaction but we
 		hidden_effect = {
 			every_vassal_or_below = {
 				limit = {
-					government_allows = administrative
+					government_has_mechanic = administrative
 					is_ai = yes #Humans get to be asked directly
 				}
 				change_to_administrative_effect = yes
@@ -383,16 +357,21 @@ change_to_administrative_interaction_effect = {
 give_new_noble_family_title_effect = {
 	if = {
 		limit = {
-			is_house_head = yes
+			government_allows = noble_families
+			trigger_if = {
+				limit = { government_has_mechanic = administrative } # excludes republic/soryo
+				is_house_head = yes
+				highest_held_title_tier >= min_appointment_tier
+				liege = { government_allows = noble_families }
+			}
+			# Republic house members in the same republic as their house head must not found a cadet branch
 			trigger_if = {
 				limit = {
-					government_has_flag = government_has_county_tier_noble_families
+					government_has_flag = government_is_republic
+					is_house_head = no
+					exists = house.house_head.highest_liege_matching_mechanic:republic
 				}
-				highest_held_title_tier >= tier_county
-			}
-			trigger_else = { highest_held_title_tier >= tier_duchy }
-			liege = {
-				government_allows = noble_families
+				NOT = { highest_liege_matching_mechanic:republic = house.house_head.highest_liege_matching_mechanic:republic }
 			}
 			trigger_if = {
 				limit = { any_held_title = { is_noble_family_title = yes } }
@@ -406,7 +385,10 @@ give_new_noble_family_title_effect = {
 
 set_up_domicile_estate_effect = {
 	if = {
-		limit = { is_domicile_type = estate }
+		limit = {
+			is_domicile_type = estate
+			has_ongoing_domicile_construction = no
+		}
 		# Intentionally one level lower than what you can get
 		if = {
 			limit = {
@@ -440,7 +422,10 @@ set_up_domicile_estate_effect = {
 		fill_external_estate_building_effect = yes
 	}
 	else_if = {
-		limit = { is_domicile_type = japanese_manor }
+		limit = {
+			is_domicile_type = japanese_manor
+			has_ongoing_domicile_construction = no
+		}
 		# Intentionally one level lower than what you can get
 		if = {
 			limit = {
@@ -474,7 +459,10 @@ set_up_domicile_estate_effect = {
 		fill_external_japanese_manor_building_effect = yes
 	}
 	else_if = {
-		limit = { is_domicile_type = east_asian_estate }
+		limit = {
+			is_domicile_type = east_asian_estate
+			has_ongoing_domicile_construction = no
+		}
 		# Intentionally one level lower than what you can get
 		if = {
 			limit = {
@@ -497,11 +485,17 @@ set_up_domicile_estate_effect = {
 				east_asian_estate_main_03 = {
 					while = {
 						count = 2
-						add_random_internal_east_asian_estate_building = yes
+						if = {
+							limit = { domicile_building_has_free_internal_slot = east_asian_estate_main_01 }
+							add_random_internal_east_asian_estate_building = yes
+						}
 					}
 				}
 				east_asian_estate_main_02 = {
-					add_random_internal_east_asian_estate_building = yes
+					if = {
+						limit = { domicile_building_has_free_internal_slot = east_asian_estate_main_01 }
+						add_random_internal_east_asian_estate_building = yes
+					}
 				}
 			}
 		}
@@ -528,6 +522,22 @@ noble_family_title_realm_setup_effect = {
 			set_color_from_title = scope:nf_holder.capital_county
 			# Ensure Noble Family CoA match House
 			set_coa = scope:nf_house
+		}
+	}
+}
+
+empty_treasury_effect = {
+	if = {
+		limit = { treasury > 0 }
+		remove_treasury = treasury
+	}
+	else_if = {
+		limit = { treasury < 0 }
+		hidden_effect = {
+			add_treasury = {
+				value = treasury
+				multiply = -1
+			}
 		}
 	}
 }

@@ -140,6 +140,9 @@ tgp_join_house_bloc_effect = {
 				scope:old_bloc != scope:bloc
 			}
 		}
+		hidden_effect = {
+			scope:old_bloc ?= { remove_confederation_member_house = scope:joiner }
+		}
 		# ADD MEMBER HOUSE
 		custom_description = {
 			text = join_house_bloc_effect
@@ -301,9 +304,14 @@ tgp_leave_house_bloc_effect = {
 							}
 							every_in_list = {
 								list = truce_targets
+								limit = { # The lists persist across calls for several leaving houses
+									house != scope:leaver
+									house.house_confederation ?= scope:bloc
+								}
 								save_temporary_scope_as = truce_target_temp
 								every_in_list = {
 									list = truce_getters
+									limit = { house = scope:leaver }
 									add_truce_one_way = {
 										character = scope:truce_target_temp
 										years = tgp_leave_house_bloc_truce_years_value
@@ -381,7 +389,7 @@ tgp_find_new_house_bloc_leader_effect = {
 #
 tgp_set_house_bloc_leading_house_effect = {
 	save_scope_as = bloc
-	leading_house = { save_scope_as = old_leader }
+	leading_house ?= { save_scope_as = old_leader } # Unset when a bloc lost its leader
 	$LEADER$ ?= {
 		save_scope_as = leader
 		save_scope_as = bloc_creator # for bloc name
@@ -395,34 +403,43 @@ tgp_set_house_bloc_leading_house_effect = {
 				scope:old_leader != scope:leader
 			}
 		}
-		custom_description = {
-			text = change_house_bloc_leader_effect
-			subject = scope:leader.house_head
-			object = scope:old_leader.house_head
-			scope:bloc ?= {
-				set_leading_house = scope:leader
-				hidden_effect = {
-					set_coa = scope:leader
-					set_confederation_name = "CONFEDERATION_HOUSE_NAME"
-					if = {
-						limit = { exists = scope:old_leader }
-						set_variable = {
-							name = recent_leader_change
-							value = scope:old_leader
-							years = 5
-						}
+		if = {
+			limit = { exists = scope:old_leader }
+			custom_description = {
+				text = change_house_bloc_leader_effect
+				subject = scope:leader.house_head
+				object = scope:old_leader.house_head
+				scope:bloc ?= { set_leading_house = scope:leader }
+			}
+		}
+		else = {
+			scope:bloc ?= { set_leading_house = scope:leader }
+		}
+		scope:bloc ?= {
+			hidden_effect = {
+				set_coa = scope:leader
+				set_confederation_name = "CONFEDERATION_HOUSE_NAME"
+				if = {
+					limit = { exists = scope:old_leader }
+					set_variable = {
+						name = recent_leader_change
+						value = scope:old_leader
+						years = 5
 					}
-					every_player = {
-						limit = {
-							top_liege ?= scope:leader.house_head.top_liege
-							tgp_uses_house_blocs_trigger = yes
-						}
-						send_interface_message = {
-							type = msg_house_bloc_leader
-							title = msg_bloc_new_leading_house
-							desc = msg_bloc_new_leading_house_desc
-							left_icon = scope:leader.house_head
-							right_icon = scope:leader
+				}
+				every_player = {
+					limit = {
+						top_liege ?= scope:leader.house_head.top_liege
+						tgp_uses_house_blocs_trigger = yes
+					}
+					send_interface_message = {
+						type = msg_house_bloc_leader
+						title = msg_bloc_new_leading_house
+						desc = msg_bloc_new_leading_house_desc
+						left_icon = scope:leader.house_head
+						right_icon = scope:leader
+						if = {
+							limit = { exists = scope:old_leader }
 							custom_description = {
 								text = change_house_bloc_leader_effect
 								subject = scope:leader.house_head
@@ -775,7 +792,7 @@ tgp_on_member_left_shared_effect = {
 						NOT = { house = scope:character.house }
 					}
 				}
-				scope:vassal_house_temp = { leave_faction = scope:faction_temp }
+				scope:leaver = { leave_faction = scope:faction_temp }
 			}
 		}
 	}
@@ -883,6 +900,11 @@ tgp_on_member_house_joined_shared_effect = {
 	}
 	every_in_list = {
 		list = joining_vassal_houses
+		limit = {
+			NOT = {
+				house_confederation ?= scope:bloc # because of nested logic, you might've already joined by this point, which can cause problems
+			}
+		}
 		save_temporary_scope_as = vassal_house_temp
 		if = {
 			limit = { exists = house_confederation }
@@ -933,7 +955,7 @@ tgp_on_member_house_left_shared_effect = {
             desc = msg_house_left_bloc_desc
             left_icon = scope:leaver
             right_icon = scope:bloc.leading_house
-			 if = {
+            if = {
             	limit = {
             		NOT = { exists = scope:house_head }
             	}
@@ -1026,6 +1048,11 @@ tgp_on_member_house_left_shared_effect = {
 			TRUCE = flag:yes
 		}
     }
+    if = {
+        limit = { debug_only = yes }
+        debug_log = "house left bloc"
+        debug_log_scopes = yes
+    }
     # Disband if necessary
     if = {
         limit = {
@@ -1035,11 +1062,6 @@ tgp_on_member_house_left_shared_effect = {
             }
         }
         hidden_effect = { disband_confederation = yes }
-    }
-    if = {
-        limit = { debug_only = yes }
-        debug_log = "house left bloc"
-        debug_log_scopes = yes
     }
 }
 
@@ -1248,22 +1270,52 @@ set_cadet_aspiration_cooldown_effect = {
 			switch = {
 				trigger = has_house_aspiration_parameter
 				ceremony_cheaper_feasts = {
-					scope:house_temp = { set_house_aspiration = { type = ceremony } }
+					scope:house_temp = {
+						if = {
+							limit = { NOT = { has_house_aspiration_parameter = ceremony_cheaper_feasts } }
+							set_house_aspiration = { type = ceremony }
+						}
+					}
 				}
 				unlocks_japanese_manor_watch_house = {
-					scope:house_temp = { set_house_aspiration = { type = determination } }
+					scope:house_temp = {
+						if = {
+							limit = { NOT = { has_house_aspiration_parameter = unlocks_japanese_manor_watch_house } }
+							set_house_aspiration = { type = determination }
+						}
+					}
 				}
 				unlocks_japanese_manor_shrine = {
-					scope:house_temp = { set_house_aspiration = { type = humility } }
+					scope:house_temp = {
+						if = {
+							limit = { NOT = { has_house_aspiration_parameter = unlocks_japanese_manor_shrine } }
+							set_house_aspiration = { type = humility }
+						}
+					}
 				}
 				unlocks_japanese_manor_brewery = {
-					scope:house_temp = { set_house_aspiration = { type = prosperity } }
+					scope:house_temp = {
+						if = {
+							limit = { NOT = { has_house_aspiration_parameter = unlocks_japanese_manor_brewery } }
+							set_house_aspiration = { type = prosperity }
+						}
+					}
 				}
 				unlocks_japanese_manor_archive = {
-					scope:house_temp = { set_house_aspiration = { type = service } }
+					scope:house_temp = {
+						if = {
+							limit = { NOT = { has_house_aspiration_parameter = unlocks_japanese_manor_archive } }
+							set_house_aspiration = { type = service }
+						}
+					}
 				}
 				unlocks_japanese_manor_armory = {
-					scope:house_temp = { set_house_aspiration = { type = strength } }
+					scope:house_temp = {
+						if = {
+							limit = { NOT = { has_house_aspiration_parameter = unlocks_japanese_manor_armory } }
+							set_house_aspiration = { type = strength }
+						}
+					}
 				}
 			}
 		}
@@ -1389,7 +1441,7 @@ tgp_save_bloc_leaving_reason_effect = {
 				}
 				else_if = { # COHESION
 					limit = {
-						house.house_confederation ?= { cohesion <= 25 }
+						house_confederation ?= { cohesion <= 25 }
 					}
 					set_variable = {
 						name = bloc_leaving_reason

@@ -13,12 +13,24 @@
 	}
 	extra_icon = "gfx/interface/icons/character_interactions/hook_icon.dds"
 
+	is_available = {
+		trigger_if = {
+			limit = { is_ai = yes }
+			short_term_gold >= yearly_character_income
+			is_at_war = no # Try to avoid wasting your war chest!
+			ai_should_focus_on_building_in_their_capital = no
+			NOT = { government_has_flag = government_is_nomadic }
+			any_courtier_or_guest = {
+				is_alive = yes
+				count <= 30
+			}
+			NOT = { has_variable = conqueror }
+		}
+	}
+
 	is_shown = {
 		scope:actor != scope:recipient
 		scope:recipient = { is_pool_guest_of = scope:actor }
-		scope:actor = {
-			is_ruler = yes
-		}
 	}
 
 	is_valid_showing_failures_only = {
@@ -31,6 +43,8 @@
 				NOR = {
 					scope:recipient = { is_close_family_of = scope:actor } # Close family members are free
 					scope:actor = { has_usable_hook = scope:recipient } # Using a hook makes it free
+					# PAM - Ritual Hospitality PT: hospitality is never bought
+					scope:actor = { has_personal_tenet_flag = tenet_ritual_hospitality_free_guest_recruitment }
 				}
 			}
 			scope:actor = {
@@ -94,6 +108,11 @@
 			# do nothing
 		}
 		else_if = {
+			# PAM - Ritual Hospitality PT: hospitality is never bought
+			limit = { scope:actor = { has_personal_tenet_flag = tenet_ritual_hospitality_free_guest_recruitment } }
+			# do nothing
+		}
+		else_if = {
 			limit = { always = scope:hook }
 			scope:actor = { use_hook = scope:recipient }
 		}
@@ -130,7 +149,7 @@
 				type = event_generic_neutral
 				title = msg_recruited_guest_to_court_interaction_title
 				right_icon = scope:recipient
-				stress_impact = {
+				stress_and_fulfillment_impact = {
 					shy = minor_stress_impact_gain
 					paranoid = minor_stress_impact_gain
 				}
@@ -164,17 +183,14 @@
 		empire = 12
 		hegemony = 12
 	}
-
-	ai_potential = {
-		is_at_war = no # Try to avoid wasting your war chest!
-		NOT = { has_variable = conqueror }
-		short_term_gold >= yearly_character_income
-		any_courtier_or_guest = {
-			is_alive = yes
-			count <= 30
-		}
-		ai_should_focus_on_building_in_their_capital = no
-		NOT = { government_has_flag = government_is_nomadic }
+	ai_frequency_by_tier_government_override = {
+		government = merchant_government
+		barony = 0
+		county = 108
+		duchy = 0
+		kingdom = 0
+		empire = 0
+		hegemony = 0
 	}
 
 	ai_will_do = {
@@ -318,8 +334,6 @@
 					has_relation_lover = scope:actor
 					has_relation_friend = scope:actor
 					has_secret_relation_lover = scope:actor
-					has_relation_soulmate = scope:actor
-					has_relation_best_friend = scope:actor
 					is_child_of = scope:actor
 				}
 			}
@@ -437,7 +451,7 @@ kick_from_court_interaction = {
 
 	on_accept = {
 		scope:actor = {
-			stress_impact = {
+			stress_and_fulfillment_impact = {
 				gregarious = minor_stress_impact_gain
 			}
 
@@ -592,6 +606,7 @@ invite_to_court_interaction = {
 	desc = invite_to_court_interaction_desc
 
 	is_shown = {
+		scope:actor = { is_ruler = yes }
 		scope:recipient = {
 			NOR = {
 				is_courtier_of = scope:actor
@@ -599,7 +614,7 @@ invite_to_court_interaction = {
 				host ?= scope:actor
 				has_trait = order_member
 				is_ruler = yes
-				location = { is_sea_province = yes }
+				location ?= { is_sea_province = yes }
 			}
 		}
 	}
@@ -630,21 +645,44 @@ invite_to_court_interaction = {
  			}
  			text = nomad_defected_invite_desc
  		}
+ 		custom_tooltip = {
+			scope:recipient = {
+ 				NAND = {
+ 					OR = {
+ 						has_trait = devoted
+ 						has_trait = order_member
+ 					}
+ 					liege ?= {
+ 						government_has_flag = government_is_holy_order
+ 					}
+ 					has_variable = recent_vows
+ 				}
+ 			}
+ 			text = recently_joined_holy_order_desc
+ 		}
+ 		custom_tooltip = {
+			scope:recipient = {
+ 				NAND = {
+ 					has_trait = devoted
+ 					liege ?= {
+ 						government_has_flag = government_is_holy_order
+ 					}
+ 					is_adult = no
+ 				}
+ 			}
+ 			text = child_in_holy_order_desc
+ 		}
 	}
 
 	#Pay som gold to persuade a wandering character to come to your court
 	send_option = {
-		is_shown = {
-			exists = scope:recipient
-		}
+		is_shown = { exists = scope:recipient }
 		flag = cover_travel_expenses
 		localization = COVER_TRAVEL_EXPENSES
 	}
 	send_option = { # EP3 Influence
 		is_shown = { # Actor must have a government that uses influence
-			scope:actor = {
-				government_has_flag = government_has_influence
-			}
+			scope:actor = { government_has_flag = government_has_influence }
 		}
 		is_valid = {
 			# Actor has enough influence
@@ -657,9 +695,7 @@ invite_to_court_interaction = {
 	}
 	send_option = {
 		is_valid = {
-			scope:actor = {
-				has_usable_hook = scope:recipient
-			}
+			scope:actor = { has_usable_hook = scope:recipient }
 		}
 		flag = hook
 		localization = SCHEME_HOOK
@@ -683,58 +719,91 @@ invite_to_court_interaction = {
 	}
 
 	on_accept = {
-		hidden_effect = {
-			scope:recipient = {
-				set_variable = {
-					name = invite_to_court_cooldown
-					years = 5
-				}
+		scope:recipient = {
+			set_variable = {
+				name = invite_to_court_cooldown
+				years = 5
 			}
-
-			if = {
-				limit = {
-					exists = scope:recipient.liege
-				}
-				scope:recipient.liege = {
+			# Message relevant parties
+			liege ?= {
+				if = {
+					limit = {
+						NOT = { government_has_flag = government_is_merchant }
+					}
 					send_interface_message = {
 						type = event_generic_neutral
 						title = msg_courtier_left_court_interaction_title
-
 						right_icon = scope:recipient
-
-						show_as_tooltip = {
-							remove_courtier_or_guest = scope:recipient
+						show_as_tooltip = { remove_courtier_or_guest = scope:recipient }
+					}
+				}
+				else = {
+					send_interface_message = {
+						type = event_generic_bad
+						title = msg_courtier_left_court_interaction_merchant_title
+						right_icon = scope:recipient
+						show_as_tooltip = { remove_courtier_or_guest = scope:recipient }
+					}
+				}
+				# House Relation impact
+				if = { # Only change house relations w vassals or below
+					limit = { this != scope:actor.liege }
+					house ?= {
+						if = {
+							limit = { this != scope:actor.house }
+							if = {
+								limit = {
+									NOT = { has_house_relation_with = scope:actor.house }
+								}
+								set_house_relation = {
+									target = scope:actor.house
+									level = quarrel
+									description = house_relation_poached_talent_desc
+								}
+							}
+							else = {
+								change_house_relation_effect = {
+									HOUSE = scope:actor.house
+									VALUE = house_relation_damage_minor_value
+									REASON = poached_talent
+									CHAR = scope:actor
+									TARGET_CHAR = scope:recipient.liege
+									TITLE = scope:dummy_gender
+								}
+							}
 						}
 					}
 				}
 			}
 		}
-
 		scope:actor = {
 			send_interface_message = {
 				type = event_generic_neutral
 				title = invite_to_court_interaction_notification
 				right_icon = scope:recipient
-
 				scope:recipient = {
 					every_traveling_family_member = {
 						scope:actor = { add_courtier = prev }
-						hidden_effect = {
-							return_to_court = yes
-						}
+						hidden_effect = { return_to_court = yes }
 					}
 				}
-
 				if = {
 					limit = { always = scope:hook }
-					scope:actor = {
-						use_hook = scope:recipient
+					scope:actor = { use_hook = scope:recipient }
+				}
+				if = {
+					limit = { government_has_flag = government_uses_company_sentiment }
+					house ?= {
+						add_unity_value = {
+							value = minor_unity_loss
+							character = scope:recipient
+							desc = merchant_invite_associate_loss
+						}
 					}
 				}
 			}
 		}
-
-
+		
 		if = {
 			limit = { always = scope:cover_travel_expenses }
 			scope:actor = {
@@ -745,7 +814,7 @@ invite_to_court_interaction = {
 					}
 					target = scope:recipient
 				}
-				stress_impact = {
+				stress_and_fulfillment_impact = {
 					greedy = minor_stress_impact_gain
 				}
 			}
@@ -753,13 +822,13 @@ invite_to_court_interaction = {
 	}
 
 	ai_accept = {
- 		base = -50
+ 		base = -80
 
 		# Warcraft
 		master_thrall_modifier = yes
 		# End Warcraft
 
-		#Opinions
+ 		#Opinions
  		opinion_modifier = {
  			trigger = {
  				exists = liege
@@ -937,18 +1006,14 @@ invite_to_court_interaction = {
  			add = -50
  			desc = AI_INSPIRED
  			inspiration ?= {
-				NOT = {
-					exists = inspiration_sponsor
-				}
+				NOT = { exists = inspiration_sponsor }
 			}
  		}
 
  		modifier = {
  			add = -500
  			desc = AI_SPONSORED_INSPIRATION
- 			inspiration ?= {
-				exists = inspiration_sponsor
-			}
+ 			inspiration ?= { exists = inspiration_sponsor }
  		}
 
  		modifier = {
@@ -964,9 +1029,7 @@ invite_to_court_interaction = {
  			is_adult = no
  			any_memory = {
 				memory_type = family_castration_fled_memory
-				memory_participant:castrator ?= {
-					this = scope:actor
-				}
+				memory_participant:castrator ?= { this = scope:actor }
 			}
  		}
 
@@ -984,9 +1047,7 @@ invite_to_court_interaction = {
 				add = scope:actor.diplomacy
 
 				if = {
-					limit = {
-						faith = scope:actor.faith
-					}
+					limit = { faith = scope:actor.faith }
 					add = 10
 				}
 				else_if = {
@@ -1002,16 +1063,12 @@ invite_to_court_interaction = {
 					add = 5
 				}
 				if = {
-					limit = {
-						culture = scope:actor.culture
-					}
+					limit = { culture = scope:actor.culture }
 					add = 10
 				}
 				else_if = {
 					limit = {
-						culture = {
-							has_same_culture_heritage = scope:actor.culture
-						}
+						culture = { has_same_culture_heritage = scope:actor.culture }
 					}
 					add = 5
 				}
@@ -1047,15 +1104,11 @@ invite_to_court_interaction = {
 			add = {
 				value = 20
 				if = {
-					limit = {
-						has_trait = greedy
-					}
+					limit = { has_trait = greedy }
 					multiply = 1.5
 				}
 				else_if = {
-					limit = {
-						has_trait = generous
-					}
+					limit = { has_trait = generous }
 					multiply = 0.5
 				}
 			}
@@ -1081,7 +1134,7 @@ invite_to_court_interaction = {
  				if = {
  					limit = {
  						scope:actor = {
-			 				amenity_level = { target = court_lodging_standards value >=  very_high_amenity_level }
+			 				amenity_level = { target = court_lodging_standards value >= very_high_amenity_level }
 			 			}
  					}
  			 		add = 10
@@ -1089,7 +1142,7 @@ invite_to_court_interaction = {
  				if = {
  					limit = {
  						scope:actor = {
-			 				amenity_level = { target = court_lodging_standards value >=  max_amenity_level }
+			 				amenity_level = { target = court_lodging_standards value >= max_amenity_level }
 			 			}
  					}
  			 		add = 20
@@ -1147,15 +1200,47 @@ invite_to_court_interaction = {
 				multiply = 0.5
 			}
  			desc = AI_HOUSE_UNITY
-			scope:actor = { government_has_flag = government_is_clan }
-			exists = house
-			exists = scope:actor.house
-			house = scope:actor.house
-			house = {
-				OR = {
-					has_house_unity_stage = harmonious
-					has_house_unity_stage = friendly
-				}
+			scope:actor = {
+				government_has_flag = government_uses_house_unity
+				exists = house
+			}
+			house ?= {
+				this = scope:actor.house
+				house_unity_is_positive_trigger = yes
+			}
+ 		}
+
+ 		modifier = {
+ 			add = {
+				value = scope:actor.house.house_unity_value
+				multiply = 0.5
+			}
+ 			desc = AI_COMPANY_DIRECTION
+			scope:actor = {
+				government_has_flag = government_uses_company_sentiment
+				exists = house
+			}
+			house ?= {
+				this = scope:actor.house
+				house_unity_is_positive_trigger = yes
+			}
+ 		}
+
+ 		modifier = {
+ 			add = 50
+ 			desc = AI_RECIPIENT_COMPANY_SENTIMENT
+			scope:recipient.liege ?= {
+				government_has_flag = government_is_merchant
+				house ?= { has_house_unity_stage = rapacious_cs }
+			}
+ 		}
+
+ 		modifier = {
+ 			add = 20
+ 			desc = AI_RECIPIENT_COMPANY_SENTIMENT_OPPORTUNISTIC
+			scope:recipient.liege ?= {
+				government_has_flag = government_is_merchant
+				house ?= { has_house_unity_stage = opportunistic_cs }
 			}
  		}
 
@@ -1173,24 +1258,45 @@ invite_to_court_interaction = {
 			desc = estate_buildings_with_value_desc
 		}
 
+		# PAM - Ritual Hospitality PT
+		modifier = {
+			add = 50
+			desc = doctrine_parameter_tenet_ritual_hospitality_invite_to_court_acceptance
+			scope:actor = {
+				has_personal_tenet_flag = tenet_ritual_hospitality_invite_to_court_acceptance
+			}
+		}
+
  		modifier = {
  			add = -1000
  			desc = MALUS_TO_RECRUITMENT_FOR_IMPERIAL_EUNUCHS
  			scope:recipient = {
  				is_eunuch_trigger = yes
 	 			liege ?= {
-	 				government_allows = administrative
-	 				primary_title.tier ?= tier_empire
+	 				government_has_mechanic = administrative
+	 				primary_title.tier >= tier_empire
 	 				culture = { has_cultural_parameter = can_appoint_chief_eunuch }
 	 			}
 	 		}
  		}
 
-		
  		modifier = {
- 			scope:actor.culture = {
-				has_cultural_parameter = invite_courtiers_reasons
-			}
+ 			add = -100
+ 			desc = INVITE_DEVOTED_TO_CLERICAL_LIEGE
+ 			scope:recipient = {
+ 				has_trait = devoted
+ 				liege ?= {
+ 					OR = {
+ 						government_has_flag = government_is_theocracy
+ 						government_has_flag = government_is_monastic_holy_order
+ 					}
+ 					faith = scope:recipient.faith
+ 				}
+ 			}
+ 		}
+
+ 		modifier = {
+ 			scope:actor.culture = { has_cultural_parameter = invite_courtiers_reasons }
  			add = 15
  			desc = invite_courtiers_additional_reason
  		}
@@ -1204,6 +1310,18 @@ invite_to_court_interaction = {
  		#	add = -200
  		#	desc = cid_1010_no_invite_var_desc
  		#}
+
+		#Guelphs & Ghibellines - Warcraft
+		modifier = {
+			scope:recipient = {
+				has_opinion_modifier = {
+					modifier = banished_me
+					target = scope:actor
+				}
+			}
+			add = -500
+			desc = RECIPIENT_WAS_BANISHED_BY_ACTOR
+		}
 
 		# Warcraft
 		modifier = {
@@ -1231,3 +1349,4 @@ invite_to_court_interaction = {
 		}
 	}
 }
+
