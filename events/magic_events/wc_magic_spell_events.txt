@@ -1284,6 +1284,18 @@ wc_magic_spell_events.2204 = {
 }
 
 # Your Ascension cycle begins
+scripted_trigger wc_ascension_vassal_notice_trigger = {
+    wc_spell_participant_present_trigger = yes
+    is_vassal_or_below_of = scope:master
+    wc_ascension_active_trigger = no
+    NOT = {
+        any_liege_or_above = {
+            wc_ascension_active_trigger = yes
+            is_vassal_or_below_of = scope:master
+        }
+    }
+}
+
 wc_magic_spell_events.2400 = {
     title = wc_magic_spell_events.2400.title
     desc = wc_magic_spell_events.2400.desc
@@ -1298,33 +1310,41 @@ wc_magic_spell_events.2400 = {
         animation = personality_bold
     }
 
+    trigger = { wc_can_start_ascension_trigger = yes }
+
     immediate = {
-        set_variable = {
-            name = wc_ascension_points
-            value = 0
+        if = {
+            limit = { NOT = { has_variable = wc_ascension_cycle_id } }
+            set_variable = { name = wc_ascension_cycle_id value = 0 }
         }
-        set_variable = {
-            name = wc_ascends
-            value = 0
-        }
+        change_variable = { name = wc_ascension_cycle_id add = 1 }
+        save_scope_as = wc_ascension_organizer
+        save_scope_value_as = { name = wc_ascension_run value = var:wc_ascension_cycle_id }
+        save_scope_value_as = { name = wc_ascension_days value = wc_spell_ascension_duration_days_value }
+        set_variable = { name = wc_ascension_cycle_open value = yes }
+        set_variable = { name = wc_ascension_points value = 0 }
+        set_variable = { name = wc_ascends value = 0 }
         add_character_modifier = {
             modifier = wc_ascension_modifier
-            days = wc_spell_ascension_duration_days_value
+            days = wc_ascension_cycle_days
         }
-    }
+        trigger_event = {
+            id = wc_magic_spell_events.2420
+            days = wc_ascension_cycle_days
+        }
 
-    option = {
-        name = wc_magic_spell_events.2400.opt
-    }
-
-    after = {
         save_scope_as = master
         every_vassal_or_below = {
+            limit = { wc_ascension_vassal_notice_trigger = yes }
             trigger_event = {
                 id = wc_magic_spell_events.2401
                 days = { 1 10 }
             }
         }
+    }
+
+    option = {
+        name = wc_magic_spell_events.2400.opt
     }
 }
 
@@ -1338,12 +1358,20 @@ wc_magic_spell_events.2401 = {
 
     override_background = { reference = wc_fullscreen_dark_gods }
 
+    trigger = {
+        scope:master ?= {
+            wc_ascension_matches_cycle_trigger = yes
+            wc_ascension_active_trigger = yes
+        }
+        wc_ascension_vassal_notice_trigger = yes
+    }
+
     immediate = {
         show_as_tooltip = {
             scope:master = {
                 add_character_modifier = {
                     modifier = wc_ascension_modifier
-                    days = wc_spell_ascension_duration_days_value
+                    days = wc_ascension_cycle_days
                 }
             }
         }
@@ -1389,8 +1417,8 @@ wc_magic_spell_events.2410 = {
 
     # The cycle can end or the participant can change masters during the delay.
     trigger = {
-        is_alive = yes
-        has_character_modifier = wc_ascension_modifier
+        wc_ascension_matches_cycle_trigger = yes
+        wc_ascension_active_trigger = yes
         has_variable = wc_ascends
         exists = scope:ascended
         scope:ascended = {
@@ -1664,9 +1692,10 @@ wc_magic_spell_events.2420 = {
         animation = personality_bold
     }
 
-    # Resolve at the end of the cycle, including events queued in older saves.
+    # The modifier may already have expired when the timer fires.
     trigger = {
-        is_alive = yes
+        wc_ascension_matches_cycle_trigger = yes
+        wc_spell_participant_present_trigger = yes
         has_variable_list = ascendants
         any_in_list = {
             variable = ascendants
@@ -1678,12 +1707,21 @@ wc_magic_spell_events.2420 = {
 
     on_trigger_fail = {
         if = {
-            limit = { is_alive = yes has_variable = wc_ascension_points }
-            trigger_event = wc_magic_spell_events.2421
+            limit = { wc_ascension_matches_cycle_trigger = yes }
+            if = {
+                limit = { wc_spell_participant_present_trigger = yes }
+                trigger_event = wc_magic_spell_events.2421
+            }
+            else = {
+                # An absent organizer cannot collect rewards or keep a spent timer.
+                remove_variable = wc_ascension_cycle_open
+                wc_ascension_cycle_cleanup_effect = yes
+            }
         }
     }
 
     immediate = {
+        remove_variable = wc_ascension_cycle_open
         wc_ascension_refresh_leader_effect = yes
     }
 
@@ -1719,6 +1757,12 @@ wc_magic_spell_events.2421 = {
     content_source = dlc_GOA
 
     override_background = { reference = wc_fullscreen_dark_gods }
+    trigger = {
+        wc_ascension_matches_cycle_trigger = yes
+        wc_spell_participant_present_trigger = yes
+    }
+    immediate = { remove_variable = wc_ascension_cycle_open }
+
     left_portrait = {
         character = root
         animation = personality_bold
