@@ -766,6 +766,7 @@ wc_ascension_close_routes_effect = {
 }
 
 wc_ascension_clear_personal_ep_effect = {
+    remove_variable = wc_ascension_pending_choice
     remove_variable = wc_ep_owner
     remove_variable = wc_ep_cycle_id
     remove_variable = wc_evolution_points
@@ -782,6 +783,7 @@ wc_ascension_cycle_cleanup_effect = {
     # Remove variables
     remove_variable = wc_ascension_points
     remove_variable = wc_ascends
+    remove_variable = wc_ascension_choice_serial
     remove_variable = top_ascendant
     remove_variable = top_ascendant_points
     remove_variable = wc_eps_from_birth
@@ -803,25 +805,37 @@ wc_ascension_cycle_cleanup_effect = {
     remove_variable = wc_eps_from_marriage
 }
 
-# Character scope: the ruler conducting the cycle.
+# Only the contributor's score can increase. A tie keeps the incumbent.
+wc_ascension_consider_candidate_effect = {
+    if = {
+        limit = { $CANDIDATE$.var:wc_evolution_points > var:top_ascendant_points }
+        set_variable = { name = top_ascendant value = $CANDIDATE$ }
+        set_variable = { name = top_ascendant_points value = $CANDIDATE$.var:wc_evolution_points }
+    }
+}
+
+# Recheck the maximum at settlement or after losing a leader. Seed a valid
+# incumbent first. Without one, the first maximum in list order wins.
 wc_ascension_refresh_leader_effect = {
     save_temporary_scope_as = wc_ascension_owner
-    remove_variable = top_ascendant
-    remove_variable = top_ascendant_points
-    ordered_in_list = {
-        variable = ascendants
+    if = {
         limit = {
-            is_alive = yes
-            wc_ascension_ep_belongs_to_trigger = { OWNER = scope:wc_ascension_owner }
-            has_variable = wc_evolution_points
+            var:top_ascendant ?= { wc_ascension_candidate_trigger = { OWNER = scope:wc_ascension_owner } }
         }
-        order_by = wc_spell_ascension_eps_value_courtier
-        position = 0
-        check_range_bounds = no
-        scope:wc_ascension_owner = {
-            set_variable = { name = top_ascendant value = prev }
-            set_variable = { name = top_ascendant_points value = prev.var:wc_evolution_points }
-        }
+        set_variable = { name = top_ascendant_points value = var:top_ascendant.var:wc_evolution_points }
+    }
+    else = {
+        remove_variable = top_ascendant
+        set_variable = { name = top_ascendant_points value = 0 }
+    }
+    every_in_list = {
+        variable = ascendants
+        limit = { wc_ascension_candidate_trigger = { OWNER = scope:wc_ascension_owner } }
+        scope:wc_ascension_owner = { wc_ascension_consider_candidate_effect = { CANDIDATE = prev } }
+    }
+    if = {
+        limit = { NOT = { has_variable = top_ascendant } }
+        remove_variable = top_ascendant_points
     }
 }
 
@@ -838,6 +852,7 @@ wc_ascension_unregister_effect = {
             remove_list_variable = { name = ascendants target = scope:wc_departing_ascendant }
             if = {
                 limit = { var:top_ascendant ?= scope:wc_departing_ascendant }
+                remove_variable = top_ascendant
                 wc_ascension_refresh_leader_effect = yes
             }
         }
@@ -942,21 +957,41 @@ wc_ascension_commit_ep_effect = {
             add = scope:wc_ep_gain_value
         }
     }
-    wc_ascension_refresh_leader_effect = yes
+    if = {
+        limit = {
+            has_variable = top_ascendant_points
+            var:top_ascendant ?= { wc_ascension_candidate_trigger = { OWNER = scope:master } }
+        }
+        wc_ascension_consider_candidate_effect = { CANDIDATE = scope:ascended }
+    }
+    else = { wc_ascension_refresh_leader_effect = yes }
 
     if = {
         limit = {
-            scope:ascended = { 
+            scope:ascended = {
                 var:wc_evolution_points >= 10
-                NOT = { has_character_flag = wc_ascendant }
+                NOR = {
+                    has_character_flag = wc_ascendant
+                    has_variable = wc_ascension_pending_choice
+                }
             }
         }
-        
+        # The same person can leave and earn another choice in this very run.
+        # Old events cannot consume the new ticket, even on a same-day return.
+        if = {
+            limit = { NOT = { has_variable = wc_ascension_choice_serial } }
+            set_variable = { name = wc_ascension_choice_serial value = 0 }
+        }
+        change_variable = { name = wc_ascension_choice_serial add = 1 }
         save_scope_as = wc_ascension_organizer
         save_scope_value_as = { name = wc_ascension_run value = var:wc_ascension_cycle_id }
+        save_scope_value_as = { name = wc_ascension_choice value = var:wc_ascension_choice_serial }
+        scope:ascended = {
+            set_variable = { name = wc_ascension_pending_choice value = scope:wc_ascension_choice }
+        }
         trigger_event = {
             id = wc_magic_spell_events.2410
-            days = { 5 10  }
+            days = { 5 10 }
         }
     }
 }
