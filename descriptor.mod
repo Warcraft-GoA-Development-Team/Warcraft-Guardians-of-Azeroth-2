@@ -35,4 +35,4 @@ replace_path="common/bookmark_portraits"
 replace_path="common/bookmarks"
 replace_path="gfx/interface/illustrations/loading_screens"
 
-supported_version="1.20.*"
+supported_version="1.21.*"
