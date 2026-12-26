@@ -54,6 +54,7 @@
 #pam_declare_rite_heresy_effect
 #pam_secure_pilgrim_routes_effect
 #request_white_peace_interaction_effect
+#pam_enforce_requested_white_peace_effect
 #request_victory_interaction_effect
 #request_enforce_succession_interaction_effect
 #pam_enforce_title_succession_effect
@@ -65,33 +66,38 @@
 
 create_appropriate_relic_artifact_effect = {
 	hidden_effect_new_object = {
-		if = {
-			limit = { like_christianity_religion_trigger = yes } #Warcraft
-			create_artifact_pedestal_reliquary_christian_effect = { OWNER = $OWNER$ }
-		}
-		else_if = {
-			limit = { like_islam_religion_trigger = yes }
-			create_artifact_pedestal_reliquary_islam_effect = { OWNER = $OWNER$ }
-		}
-		else_if = {
-			limit = { like_buddhism_religion_trigger = yes }
-			create_artifact_pedestal_reliquary_buddhism_effect = { OWNER = $OWNER$ }
-		}
-		else_if = {
-			limit = { like_judaism_religion_trigger = yes }
-			create_artifact_pedestal_reliquary_judaism_effect = { OWNER = $OWNER$ }
-		}
-		else = {
-			create_artifact_sculpture_religious_effect = { OWNER = $OWNER$ CREATOR = $CREATOR$ }
-		}
+		# Warcraft - no Earth reliquaries in GoA, every religion gets the statue
+		# if = {
+		# 	limit = { religion = religion:christianity_religion }
+		# 	create_artifact_pedestal_reliquary_christian_effect = { OWNER = $OWNER$ }
+		# }
+		# else_if = {
+		# 	limit = { religion = religion:islam_religion }
+		# 	create_artifact_pedestal_reliquary_islam_effect = { OWNER = $OWNER$ }
+		# }
+		# else_if = {
+		# 	limit = { religion = religion:buddhism_religion }
+		# 	create_artifact_pedestal_reliquary_buddhism_effect = { OWNER = $OWNER$ }
+		# }
+		# else_if = {
+		# 	limit = { religion = religion:judaism_religion }
+		# 	create_artifact_pedestal_reliquary_judaism_effect = { OWNER = $OWNER$ }
+		# }
+		# else = {
+		create_artifact_sculpture_religious_effect = { OWNER = $OWNER$ CREATOR = $CREATOR$ }
+		# }
 		scope:newly_created_artifact = {
 			# set_variable = relic # Adds the Relic flag # Warcraft - relic is never read
-		}
-		if = { # Makes a regular character artifact if you don't have a Royal Court
-			limit = {
-				has_royal_court = no
+			if = { # Makes a regular domicile curio if lux contract
+				limit = {
+					scope:task_contract.task_contract_taker ?= { government_has_flag = government_is_merchant }
+				}
+				reforge_artifact = { type = curio }
 			}
-			scope:newly_created_artifact = {
+			else_if = { # Makes a regular character artifact if you don't have a Royal Court
+				limit = {
+					$OWNER$ = { has_royal_court = no }
+				}
 				reforge_artifact = { type = miscellaneous }
 			}
 		}
@@ -317,6 +323,7 @@ pam_miles_christi_white_peace_effect = {
 pam_miles_christi_fulfillment_from_combat_effect = {
 	if = {
 		limit = {
+			is_available_quick = { advanced_ruler = yes }
 			rite = { rite_has_parameter = tenet_miles_christi_combat_fulfillment }
 		}
 		send_interface_toast = {
@@ -1225,25 +1232,7 @@ pam_ai_personal_tenet_pulse_effect = {
 					only_positive = yes
 					threshold = 1
 					selection_count = 97
-					save_temporary_scope_as = pam_personal_tenet_candidate
-					NOT = {
-						root = {
-							any_personal_tenet = {
-								this = scope:pam_personal_tenet_candidate
-							}
-						}
-					}
-					OR = {
-						NOT = {
-							root.faith.main_rite = {
-								has_tenet_status = {
-									tenet = scope:pam_personal_tenet_candidate
-									status = prohibited
-								}
-							}
-						}
-						root = { pam_ai_can_consider_forbidden_personal_tenet_trigger = yes }
-					}
+					pam_ai_personal_tenet_candidate_trigger = yes
 				}
 			}
 
@@ -1251,58 +1240,51 @@ pam_ai_personal_tenet_pulse_effect = {
 				only_positive = yes
 				threshold = 1
 				selection_count = 97
-				limit = {
-					save_temporary_scope_as = pam_personal_tenet_candidate
-					NOT = {
-						root = {
-							any_personal_tenet = {
-								this = scope:pam_personal_tenet_candidate
-							}
-						}
+				limit = { pam_ai_personal_tenet_candidate_trigger = yes }
+				weight = {
+					base = 10
+					modifier = {
+						factor = root.anathema_to_faith_personal_tenet_weight_factor
+						tenet_is_anathema_to_faith_trigger = { FAITH = root.faith }
 					}
-					OR = {
-						NOT = {
-							root.faith.main_rite = {
-								has_tenet_status = {
-									tenet = scope:pam_personal_tenet_candidate
-									status = prohibited
-								}
-							}
-						}
-						root = { pam_ai_can_consider_forbidden_personal_tenet_trigger = yes }
+					modifier = {
+						factor = root.intrinsic_to_faith_personal_tenet_weight_factor
+						tenet_is_intrinsic_to_faith_trigger = { FAITH = root.faith }
 					}
 				}
 				root = { set_personal_tenet = prev }
 			}
 		}
 
-		# Phase 2: chance-gated swap, only when there are no free slots left to fill.
+		# Nothing known would raise their fulfillment, so we fill the rest with harmless core tenets of their own rite, as at game start
+		while = {
+			count = 8
+			limit = {
+				free_personal_tenet_slots > 0
+				rite = {
+					any_rite_tenet = { pam_ai_personal_tenet_fallback_trigger = yes }
+				}
+			}
+
+			rite = {
+				random_rite_tenet = {
+					limit = { pam_ai_personal_tenet_fallback_trigger = yes }
+					root = { set_personal_tenet = prev }
+				}
+			}
+		}
+
+		# Phase 2: chance-gated swap, only when there are no free slots left to fill
+		# Only a tenet that gives no fulfillment is swapped out
 		if = {
 			limit = {
 				free_personal_tenet_slots <= 0
+				any_personal_tenet = { pam_personal_tenet_gives_no_fulfillment_trigger = yes }
 				any_desired_tenet = {
 					only_positive = yes
 					threshold = 1
 					selection_count = 97
-					save_temporary_scope_as = pam_personal_tenet_candidate
-					NOT = {
-						root = {
-							any_personal_tenet = {
-								this = scope:pam_personal_tenet_candidate
-							}
-						}
-					}
-					OR = {
-						NOT = {
-							root.faith.main_rite = {
-								has_tenet_status = {
-									tenet = scope:pam_personal_tenet_candidate
-									status = prohibited
-								}
-							}
-						}
-						root = { pam_ai_can_consider_forbidden_personal_tenet_trigger = yes }
-					}
+					pam_ai_personal_tenet_candidate_trigger = yes
 				}
 			}
 
@@ -1334,28 +1316,28 @@ pam_ai_personal_tenet_pulse_effect = {
 					only_positive = yes
 					threshold = 1
 					selection_count = 97
-					limit = {
-						save_temporary_scope_as = pam_personal_tenet_candidate
-						NOT = {
-							root = {
-								any_personal_tenet = {
-									this = scope:pam_personal_tenet_candidate
-								}
-							}
+					limit = { pam_ai_personal_tenet_candidate_trigger = yes }
+					weight = {
+						base = 10
+						modifier = {
+							factor = root.anathema_to_faith_personal_tenet_weight_factor
+							tenet_is_anathema_to_faith_trigger = { FAITH = root.faith }
 						}
-						OR = {
-							NOT = {
-								root.faith.main_rite = {
-									has_tenet_status = {
-										tenet = scope:pam_personal_tenet_candidate
-										status = prohibited
-									}
-								}
-							}
-							root = { pam_ai_can_consider_forbidden_personal_tenet_trigger = yes }
+						modifier = {
+							factor = root.intrinsic_to_faith_personal_tenet_weight_factor
+							tenet_is_intrinsic_to_faith_trigger = { FAITH = root.faith }
 						}
 					}
-					root = { force_set_personal_tenet = prev }
+					save_temporary_scope_as = pam_personal_tenet_replacement
+					root = {
+						random_personal_tenet = {
+							limit = { pam_personal_tenet_gives_no_fulfillment_trigger = yes }
+							root = {
+								remove_personal_tenet = prev
+								set_personal_tenet = scope:pam_personal_tenet_replacement
+							}
+						}
+					}
 				}
 			}
 		}
@@ -1880,6 +1862,8 @@ pam_claim_remembered_personality_trait_effect = {
 	change_spiritual_fulfillment = medium_spiritual_fulfillment_value
 }
 
+# Warcraft - empty stub, the body below is commented out but callers still use it
+pam_great_project_contribution_catalyst_effect = {}
 # pam_great_project_contribution_catalyst_effect = {
 # 	if = {
 # 		limit = {
@@ -1939,9 +1923,19 @@ pam_levy_the_tithes_decision_effects = {
 			}
 		}
 		custom = every_theocratic_vassal_tt
-		pay_short_term_gold = {
-			target = root
-			gold = minor_gold_value
+		send_interface_message = {
+			type = event_gold_bad
+			title = pam_levy_the_tithes_decision
+			left_icon = root
+			pay_short_term_gold = {
+				target = root
+				gold = minor_gold_value
+			}
+			add_opinion = {
+				modifier = tithed_opinion
+				target = root
+				opinion = -25
+			}
 		}
 	}
 	if = {
@@ -1960,15 +1954,15 @@ pam_levy_the_tithes_decision_effects = {
 pam_choose_cardinal_order_switch_scripted_effect = {
 	switch = {
 		trigger = yes
-		scope:cardinal_improve_development ?= {
+		scope:cardinal_improve_prosperity ?= {
 			capital_county.clerical_region_title = {
 				every_county_in_clerical_region = {
-					custom = cardinal_order_improve_development
+					custom = cardinal_order_improve_prosperity
 					limit = {
 						faith = scope:recipient.faith
 					}
-					add_county_modifier = { 
-						modifier = pam_cardinal_order_improve_development_modifier
+					add_county_modifier = {
+						modifier = pam_cardinal_order_improve_prosperity_modifier
 						years = 10
 					}
 					holder = {
@@ -1977,63 +1971,29 @@ pam_choose_cardinal_order_switch_scripted_effect = {
 								is_ai = no
 							}
 							add_to_list = county_holders
-						}	
+						}
 					}
 				}
 			}
 		}
 
 		scope:cardinal_convert_faith ?= {
-			capital_county ?= {
-				clerical_region_title ?= {
-					every_county_in_clerical_region = {
-						custom = cardinal_order_convert_faith
-						limit = {
-							pam_cardinal_order_convert_faith_in_region_county_trigger = { CARDINAL = scope:recipient }
-						}
-						add_county_modifier = { 
-							modifier = pam_cardinal_order_convert_faith_modifier
-							years = 10
-						}
-						holder = {
-							if = {
-								limit = {
-									is_ai = no
-								}
-								add_to_list = county_holders
-							}	
-						}
+			capital_county.clerical_region_title = {
+				every_county_in_clerical_region = {
+					custom = cardinal_order_convert_faith
+					limit = {
+						holder.top_liege.faith = scope:recipient.faith
 					}
-					if = {
-						limit = {
-							any_county_in_clerical_region = {
-								any_neighboring_county = {
-									pam_cardinal_order_convert_faith_neighboring_county_trigger = { CARDINAL = scope:recipient }
-								}
+					add_county_modifier = {
+						modifier = pam_cardinal_order_convert_faith_modifier
+						years = 10
+					}
+					holder = {
+						if = {
+							limit = {
+								is_ai = no
 							}
-						}
-						custom_tooltip = {
-							text = cardinal_order_convert_faith_neighboring
-							every_county_in_clerical_region = {
-								every_neighboring_county = {
-									limit = {
-										pam_cardinal_order_convert_faith_neighboring_county_trigger = { CARDINAL = scope:recipient }
-										NOT = { has_county_modifier = pam_cardinal_order_convert_faith_modifier }
-									}
-									add_county_modifier = { 
-										modifier = pam_cardinal_order_convert_faith_modifier
-										years = 10
-									}
-									holder = {
-										if = {
-											limit = {
-												is_ai = no
-											}
-											add_to_list = county_holders
-										}	
-									}
-								}
-							}
+							add_to_list = county_holders
 						}
 					}
 				}
@@ -2047,7 +2007,7 @@ pam_choose_cardinal_order_switch_scripted_effect = {
 					limit = {
 						holder.top_liege.faith = scope:recipient.faith
 					}
-					add_county_modifier = { 
+					add_county_modifier = {
 						modifier = pam_cardinal_order_increase_control_modifier
 						years = 10
 					}
@@ -2057,16 +2017,16 @@ pam_choose_cardinal_order_switch_scripted_effect = {
 								is_ai = no
 							}
 							add_to_list = county_holders
-						}	
+						}
 					}
 				}
 			}
 		}
-		
+
 		scope:cardinal_accelerate_cultural_fascination ?= {
 			scope:puppet_or_actor.culture.culture_head = {
 				custom_tooltip = cardinal_order_accelerate_cultural_fascination
-				add_character_modifier = { 
+				add_character_modifier = {
 					modifier = pam_cardinal_order_accelerate_cultural_fascination_modifier
 					years = 10
 				}
@@ -2075,7 +2035,7 @@ pam_choose_cardinal_order_switch_scripted_effect = {
 						is_ai = no
 					}
 					add_to_list = county_holders
-				}	
+				}
 			}
 		}
 
@@ -2084,14 +2044,18 @@ pam_choose_cardinal_order_switch_scripted_effect = {
 				every_county_in_clerical_region = {
 					custom = cardinal_order_improve_epidemic_resistance
 					limit = {
-						NOT = {
-							has_county_modifier = pam_cardinal_order_improve_epidemic_resistance_modifier
+						title_province = {
+							NOT = {
+								has_province_modifier = pam_cardinal_order_improve_epidemic_resistance_modifier
+							}
 						}
 						faith = scope:recipient.faith
 					}
-					add_county_modifier = {
-						modifier = pam_cardinal_order_improve_epidemic_resistance_modifier
-						years = 10
+					title_province = {
+						add_province_modifier = {
+							modifier = pam_cardinal_order_improve_epidemic_resistance_modifier
+							years = 10
+						}
 					}
 					holder = {
 						if = {
@@ -2099,12 +2063,12 @@ pam_choose_cardinal_order_switch_scripted_effect = {
 								is_ai = no
 							}
 							add_to_list = county_holders
-						}	
+						}
 					}
 				}
 			}
 		}
-		
+
 		scope:cardinal_improve_legitimacy ?= {
 			capital_county.clerical_region_title = {
 				every_county_in_clerical_region = {
@@ -2119,7 +2083,7 @@ pam_choose_cardinal_order_switch_scripted_effect = {
 						}
 					}
 					holder.top_liege = {
-						add_character_modifier = { 
+						add_character_modifier = {
 							modifier = pam_cardinal_order_improve_legitimacy_modifier
 							years = 10
 						}
@@ -2148,7 +2112,7 @@ pam_choose_cardinal_order_switch_scripted_effect = {
 						}
 					}
 					holder.top_liege = {
-						add_character_modifier = { 
+						add_character_modifier = {
 							modifier = pam_cardinal_order_undermine_legitimacy_modifier
 							years = 10
 						}
@@ -2264,7 +2228,11 @@ pam_offer_pilgrimage_effect = {
 				modifier = promised_pilgrimage_to_clergy_modifier
 				years = 10
 			}
-			custom_tooltip = actor_promised_pilgrimage_tt
+			custom_description = {
+				text = promised_pilgrimage_tt
+				subject = this
+				object = $CLERIC$
+			}
 		}
 		$CLERIC$ = {
 			add_piety_experience = {
@@ -2413,7 +2381,7 @@ request_legitimacy_interaction_effect = {
 						is_occupied = yes
 					}
 				}
-				development_level >= 1
+				prosperity_level >= 1
 			}
 			add_to_list = tithed_counties
 		}
@@ -2424,7 +2392,7 @@ request_legitimacy_interaction_effect = {
 					list = tithed_counties
 					add = scope:recipient.miniscule_gold_value
 					add = {
-						value = development_level
+						value = prosperity_level
 					}
 				}
 				max = monumental_gold_value
@@ -2432,14 +2400,14 @@ request_legitimacy_interaction_effect = {
 		}
 		every_in_list = {
 			list = tithed_counties
-			custom = custom.every_domain_county_1_plus_development
+			custom = custom.every_domain_county_1_plus_prosperity
 			if = {
 				limit = {
 					scope:recipient.culture = {
 						has_cultural_era_or_later = culture_era_late_medieval
 					}
 				}
-				change_development_progress = massive_development_progress_loss
+				change_prosperity_progress = massive_prosperity_progress_loss
 			}
 			else_if = {
 				limit = {
@@ -2447,10 +2415,10 @@ request_legitimacy_interaction_effect = {
 						has_cultural_era_or_later = culture_era_high_medieval
 					}
 				}
-				change_development_progress = major_development_progress_loss
+				change_prosperity_progress = major_prosperity_progress_loss
 			}
 			else = {
-				change_development_progress = medium_development_progress_loss
+				change_prosperity_progress = medium_prosperity_progress_loss
 			}
 		}
 		#Secretly take gold from wealthy-ass barons
@@ -4628,17 +4596,6 @@ pam_boost_clerical_appointment_score_effect = {
 
 # Needs POPE (appointer), CARDINAL (new cardinal) and OTHERWISE (non-nepotistic catalyst), any scope
 # Both branches guard their catalyst, so a phase listing neither books nothing
-# Warcraft - empty stub, the body below is commented out but callers still use it
-pam_the_christian_church_appointed_cardinal_catalyst_effect = {
-	if = {
-		limit = {
-			always = no
-			exists = $CARDINAL$
-			exists = $POPE$
-		}
-		save_temporary_scope_value_as = { name = pam_stub_param value = flag:$OTHERWISE$ }
-	}
-}
 # pam_the_christian_church_appointed_cardinal_catalyst_effect = {
 # 	situation:the_christian_church ?= {
 # 		if = {
@@ -4903,6 +4860,8 @@ pam_the_christian_church_county_conversion_catalysts_effect = {}
 # }
 
 # # Christian ruler wins a Great Holy War
+# Warcraft - empty stub, the body below is commented out but callers still use it
+pam_the_christian_church_great_holy_war_won_catalyst_effect = {}
 # pam_the_christian_church_great_holy_war_won_catalyst_effect = {
 # 	if = {
 # 		limit = {
@@ -4921,6 +4880,8 @@ pam_the_christian_church_county_conversion_catalysts_effect = {}
 # }
 
 # # Christian ruler loses a Great Holy War
+# Warcraft - empty stub, the body below is commented out but callers still use it
+pam_the_christian_church_great_holy_war_lost_catalyst_effect = {}
 # pam_the_christian_church_great_holy_war_lost_catalyst_effect = {
 # 	if = {
 # 		limit = {
@@ -5110,6 +5071,12 @@ pam_buy_ecclesiastical_title_interaction_effect = {
 	}
 	resolve_title_and_vassal_change = scope:change
 	scope:new_holder = {
+		if = {
+			limit = {
+				any_held_title = { has_variable = adventurer_creation_reason }
+			}
+			destroy_laamp_effect = { ADVENTURER = scope:new_holder }
+		}
 		if = {
 			limit = {
 				NOT = { government_has_flag = government_is_ecclesiastical }
@@ -6398,9 +6365,9 @@ pam_negotiate_land_relation_effect = {
 	else = {
 		custom_tooltip = recipient_becomes_rival_tt
 		hidden_effect = {
-			set_relation_rival = {
-				target = scope:recipient
-				reason = rival_quarreled_over_land
+			set_relation_rival_effect = {
+				TARGET = scope:recipient
+				REASON = rival_quarreled_over_land
 			}
 		}
 		change_spiritual_fulfillment = massive_spiritual_fulfillment_loss
@@ -6512,10 +6479,17 @@ pam_negotiate_land_tracking_variable_effect = {
 @hor_drift_step_high = 20
 @hor_drift_step_normal = 10
 @hor_drift_step_low = 5
+# Tenet swaps cost at least 10 divergence and never overshoot, so tenets-first drift needs bigger steps
+@hor_drift_step_tenet_normal = 20
+@hor_drift_step_tenet_low = 15
+# Percent of outward drift rolls that go ahead, so the bigger tenet steps don't speed up divergence
+@hor_drift_forward_chance = 60
 
 @hor_drift_step_high_neg = -20
 @hor_drift_step_normal_neg = -10
 @hor_drift_step_low_neg = -5
+@hor_drift_step_tenet_normal_neg = -20
+@hor_drift_step_tenet_low_neg = -15
 
 @hor_drift_low_fervor = 40
 @hor_drift_high_fervor = 70
@@ -6600,7 +6574,10 @@ rite_yearly_hor_divergence_drift_apply_effect = {
 			}
 
 			save_scope_value_as = { name = diverged_change value = 1 }
-			rite_yearly_hor_divergence_drift_forward_pick_effect = yes
+			random = {
+				chance = @hor_drift_forward_chance
+				rite_yearly_hor_divergence_drift_forward_pick_effect = yes
+			}
 		}
 		100 = {
 			trigger = {
@@ -6681,6 +6658,7 @@ rite_yearly_hor_divergence_drift_forward_pick_effect = {
 			change_rite_divergence = {
 				value = @hor_drift_step_high
 				override_tenets_first = yes
+				max_tenets = 2
 			}
 		}
 		3 = {
@@ -6705,10 +6683,11 @@ rite_yearly_hor_divergence_drift_forward_pick_effect = {
 				factor = 0.5
 				"divergence(faith.main_rite)" >= 25
 			}
-			save_scope_value_as = { name = diverged_change value = @hor_drift_step_normal }
+			save_scope_value_as = { name = diverged_change value = @hor_drift_step_tenet_normal }
 			change_rite_divergence = {
-				value = @hor_drift_step_normal
+				value = @hor_drift_step_tenet_normal
 				override_tenets_first = yes
+				max_tenets = 2
 			}
 		}
 		8 = {
@@ -6725,10 +6704,11 @@ rite_yearly_hor_divergence_drift_forward_pick_effect = {
 			trigger = {
 				"divergence(faith.main_rite)" <= 40
 			}
-			save_scope_value_as = { name = diverged_change value = @hor_drift_step_low }
+			save_scope_value_as = { name = diverged_change value = @hor_drift_step_tenet_low }
 			change_rite_divergence = {
-				value = @hor_drift_step_low
+				value = @hor_drift_step_tenet_low
 				override_tenets_first = yes
+				max_tenets = 2
 			}
 		}
 	}
@@ -6755,6 +6735,7 @@ rite_yearly_hor_divergence_drift_backward_pick_effect = {
 			change_rite_divergence = {
 				value = @hor_drift_step_high_neg
 				override_tenets_first = yes
+				max_tenets = 2
 			}
 		}
 		3 = {
@@ -6771,10 +6752,11 @@ rite_yearly_hor_divergence_drift_backward_pick_effect = {
 			trigger = {
 				"divergence(faith.main_rite)" >= 15
 			}
-			save_scope_value_as = { name = diverged_change value = @hor_drift_step_normal_neg }
+			save_scope_value_as = { name = diverged_change value = @hor_drift_step_tenet_normal_neg }
 			change_rite_divergence = {
-				value = @hor_drift_step_normal_neg
+				value = @hor_drift_step_tenet_normal_neg
 				override_tenets_first = yes
+				max_tenets = 2
 			}
 		}
 		8 = {
@@ -6791,10 +6773,11 @@ rite_yearly_hor_divergence_drift_backward_pick_effect = {
 			trigger = {
 				"divergence(faith.main_rite)" >= 10
 			}
-			save_scope_value_as = { name = diverged_change value = @hor_drift_step_low_neg }
+			save_scope_value_as = { name = diverged_change value = @hor_drift_step_tenet_low_neg }
 			change_rite_divergence = {
-				value = @hor_drift_step_low_neg
+				value = @hor_drift_step_tenet_low_neg
 				override_tenets_first = yes
+				max_tenets = 2
 			}
 		}
 	}
@@ -6876,9 +6859,7 @@ rite_yearly_hor_divergence_drift_notify_effect = {
 pam_declare_rite_heresy_effect = {
 	custom_tooltip = {
 		text = pam_declare_rite_heresy_effect_tt
-		detach_rite_to_new_faith = {
-			target = scope:heresy_rite
-		}
+		detach_rite_to_new_faith_effect = { RITE = scope:heresy_rite }
 	}
 	# Heresy rite types ship convert = no so they cannot be joined before the bull; branding has to flip it or nothing can convert in.
 	scope:heresy_rite = {
@@ -6962,7 +6943,9 @@ cathedral_great_project_funded_started_event_sender_effect = {
 				limit = {
 					this != scope:owner
 					this != scope:founder
+					NOT = { is_in_list = cathedral_started_event_contributors }
 				}
+				add_to_list = cathedral_started_event_contributors
 				save_scope_as = contributor
 				trigger_event = pam_great_projects_events.0005
 			}
@@ -7002,7 +6985,9 @@ cathedral_great_project_completed_event_sender_effect = {
 					this != scope:owner
 					this != scope:founder
 					NOT = { this ?= scope:founder_heir }
+					NOT = { is_in_list = cathedral_completed_event_contributors }
 				}
+				add_to_list = cathedral_completed_event_contributors
 				save_scope_as = contributor
 				trigger_event = pam_great_projects_events.0020
 			}
@@ -7731,7 +7716,7 @@ pam_apply_ancestral_khachkar_effects = {
 	}
 	add_prestige = medium_prestige_value
 	add_piety = medium_piety_value
-	add_legitimacy = 100
+	add_legitimacy_effect = { LEGITIMACY = 100 }
 	remove_variable = pam_khachkar_ancestral_ancestor
 }
 
@@ -7915,6 +7900,7 @@ pam_split_ecclesiastical_title_outcome_effect = {
 			set_capital_county = scope:secular_ruler.capital_county
 			set_landless_title = yes
 			set_no_automatic_claims = yes
+			set_always_follows_primary_heir = yes
 
 			change_title_holder = {
 				holder = scope:new_ecclesiastical_holder
@@ -8812,7 +8798,23 @@ pam_tenet_popularity_christian_faiths_tenet_delta_effect = {
 # Without this, clerical courts fill from generic pool templates and feel secular
 pam_seed_monk_courtiers_effect = {
 	if = {
-		limit = { pam_court_wants_monk_courtiers_trigger = yes }
+		limit = {
+			OR = {
+				pam_court_wants_monk_courtiers_trigger = yes
+				# Without regional clergy to draw on, a clerical court's own clergy are its only Clerical Appointment candidates
+				AND = {
+					has_pam_dlc_trigger = yes
+					is_ruler = yes
+					highest_held_title_tier >= tier_county
+					NOT = { like_christianity_religion_trigger = yes }
+					pam_government_is_religious_playable_trigger = yes
+					primary_title = {
+						is_mercenary_company = no
+						is_holy_order = no
+					}
+				}
+			}
+		}
 		save_temporary_scope_as = monk_employer
 		while = {
 			count = 4 # Hard bound matching the highest quota; the limit below is what actually ends the loop
@@ -8827,6 +8829,7 @@ pam_seed_monk_courtiers_effect = {
 			}
 			random_list = {
 				50 = {
+					trigger = { faith = { faith_has_monasticism_trigger = yes } }
 					create_character = { # No location: create_character rejects location and employer together
 						employer = scope:monk_employer
 						template = pam_monk_courtier_template
@@ -9009,11 +9012,12 @@ pam_clerical_court_recruit_effect = {
 	}
 }
 
-# At game start we leave prohibited tenets at zero
+# At game start prohibited tenets become deeply unpopular
 pam_tenet_popularity_on_game_start_effect = {
 	if = {
 		limit = { has_pam_dlc_trigger = yes }
-		religion:tyrism_religion = { #Warcraft
+		every_religion_global = { # Warcraft
+			limit = { like_christianity_religion_trigger = yes }
 			every_faith = {
 				limit = { num_county_followers >= 1 }
 				save_scope_as = tp_faith
@@ -9025,6 +9029,7 @@ pam_tenet_popularity_on_game_start_effect = {
 						pam_tenet_popularity_seed_status_effect = { RITE = scope:tp_rite FAITH = scope:tp_faith STATUS = core VALUE = massive_tenet_popularity_value }
 						pam_tenet_popularity_seed_status_effect = { RITE = scope:tp_rite FAITH = scope:tp_faith STATUS = permitted VALUE = major_tenet_popularity_value }
 						pam_tenet_popularity_seed_status_effect = { RITE = scope:tp_rite FAITH = scope:tp_faith STATUS = known VALUE = medium_tenet_popularity_value }
+						pam_tenet_popularity_lower_prohibited_effect = { RITE = scope:tp_rite FAITH = scope:tp_faith STEP = pam_tenet_popularity_gap_to_prohibited_ceiling_value }
 					}
 				}
 			}
@@ -9051,6 +9056,7 @@ pam_tenet_popularity_boost_rite_effect = {
 						pam_tenet_popularity_seed_status_effect = { RITE = scope:tp_boost_rite FAITH = scope:tp_boost_faith STATUS = core VALUE = massive_tenet_popularity_value }
 						pam_tenet_popularity_seed_status_effect = { RITE = scope:tp_boost_rite FAITH = scope:tp_boost_faith STATUS = permitted VALUE = major_tenet_popularity_value }
 						pam_tenet_popularity_seed_status_effect = { RITE = scope:tp_boost_rite FAITH = scope:tp_boost_faith STATUS = known VALUE = medium_tenet_popularity_value }
+						pam_tenet_popularity_lower_prohibited_effect = { RITE = scope:tp_boost_rite FAITH = scope:tp_boost_faith STEP = pam_tenet_popularity_gap_to_prohibited_ceiling_value }
 					}
 				}
 			}
@@ -9071,6 +9077,63 @@ pam_tenet_popularity_seed_status_effect = {
 				change_tenet_popularity = {
 					target = scope:tp_seed_tenet
 					change = $VALUE$
+				}
+			}
+		}
+	}
+}
+
+# Rite scope, runs from on_rite_yearly for a Christian faith's main rite only
+# Prohibited tenets lose a little popularity each year, down to prohibited_tenet_popularity_ceiling
+# A gain from another effect can lift them, and later years pull them back down
+pam_tenet_popularity_decay_prohibited_yearly_effect = {
+	if = {
+		limit = {
+			has_pam_dlc_trigger = yes
+			this = faith.main_rite
+			faith = {
+				has_tenet_popularity_trigger = yes
+				num_county_followers >= 1
+			}
+		}
+		save_scope_as = tp_decay_rite
+		faith = {
+			save_scope_as = tp_decay_faith
+			# Any follower works as the host scope for the tenet iterator; rite_filter drives the list.
+			random_faith_county = {
+				limit = { exists = holder }
+				holder = {
+					pam_tenet_popularity_lower_prohibited_effect = { RITE = scope:tp_decay_rite FAITH = scope:tp_decay_faith STEP = minor_tenet_popularity_loss }
+				}
+			}
+		}
+	}
+}
+
+# Moves every tenet $FAITH$ prohibits toward prohibited_tenet_popularity_ceiling by $STEP$
+# $STEP$ is a negative script value, and we never push them below prohibited_tenet_popularity_ceiling
+# Skips tenets $RITE$ holds as core
+# Reads prohibitions from the main rite, because a branched rite only stores the statuses of its own core tenets
+pam_tenet_popularity_lower_prohibited_effect = {
+	if = {
+		limit = { $FAITH$ = { has_tenet_popularity_trigger = yes } }
+		$FAITH$.main_rite = { save_scope_as = tp_prohibited_main_rite }
+		every_character_tenet = {
+			rite_filter = scope:tp_prohibited_main_rite
+			status = prohibited
+			limit = {
+				save_temporary_scope_as = tp_prohibited_tenet
+				$RITE$ = { NOT = { rite_has_tenet = scope:tp_prohibited_tenet } }
+				$FAITH$ = { "tenet_popularity(scope:tp_prohibited_tenet)" > prohibited_tenet_popularity_ceiling }
+			}
+			save_scope_as = tp_seed_tenet
+			$FAITH$ = {
+				change_tenet_popularity = {
+					target = scope:tp_seed_tenet
+					change = {
+						value = $STEP$
+						min = pam_tenet_popularity_gap_to_prohibited_ceiling_value
+					}
 				}
 			}
 		}
@@ -9563,6 +9626,98 @@ pam_save_selected_interaction_tenet_effect = {
 		#}
 		scope:tenet_khachkar = {
 			tenet:tenet_khachkar = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+
+		# Warcraft
+		scope:tenet_death_syncretism = {
+			tenet:tenet_death_syncretism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_disorder_syncretism = {
+			tenet:tenet_disorder_syncretism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_elemental_syncretism = {
+			tenet:tenet_elemental_syncretism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_life_syncretism = {
+			tenet:tenet_life_syncretism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_light_syncretism = {
+			tenet:tenet_light_syncretism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_order_syncretism = {
+			tenet:tenet_order_syncretism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_shadow_syncretism = {
+			tenet:tenet_shadow_syncretism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_eastern_kingdoms_syncretism = {
+			tenet:tenet_eastern_kingdoms_syncretism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_cult_of_strength = {
+			tenet:tenet_cult_of_strength = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_ritual_hunt = {
+			tenet:tenet_ritual_hunt = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_progressivism = {
+			tenet:tenet_progressivism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_consumerism = {
+			tenet:tenet_consumerism = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_moon_worship = {
+			tenet:tenet_moon_worship = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_bloody_feast = {
+			tenet:tenet_bloody_feast = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_holy_struggle = {
+			tenet:tenet_holy_struggle = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_purge_of_heresy = {
+			tenet:tenet_purge_of_heresy = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_united_against_darkness = {
+			tenet:tenet_united_against_darkness = {
+				save_scope_as = pam_selected_interaction_tenet
+			}
+		}
+		scope:tenet_anticlericalism = {
+			tenet:tenet_anticlericalism = {
 				save_scope_as = pam_selected_interaction_tenet
 			}
 		}
@@ -10225,7 +10380,7 @@ pam_redirect_request_excommunication_ruler_effect = {
 	#Redirect to clerical region_holder
 	else_if = {
 		limit = {
-			scope:secondary_recipient.capital_county = {
+			scope:secondary_recipient.capital_county ?= {
 				clerical_region_title ?= {
 					holder ?= {
 						highest_held_title_tier >= tier_duchy
@@ -10336,7 +10491,7 @@ pam_redirect_request_excommunication_courtier_effect = {
 	#Redirect to clerical region_holder
 	else_if = {
 		limit = {
-			scope:secondary_recipient.liege.capital_county = {
+			scope:secondary_recipient.liege.capital_county ?= {
 				clerical_region_title ?= {
 					holder ?= {
 						highest_held_title_tier >= tier_duchy
@@ -11117,91 +11272,6 @@ request_white_peace_interaction_effect = {
 			save_scope_as = war #release_prisoners_of_war_effect resolves the war through scope:war
 		}
 	}
-	scope:white_peace_war = {
-		casus_belli = {
-			primary_attacker = {
-				save_scope_as = attacker
-			}
-			primary_defender = {
-				save_scope_as = defender
-			}
-		}
-		release_prisoners_of_war_effect = yes
-		end_war = white_peace
-	}
-	scope:recipient = {
-		send_interface_toast = {
-			type = event_toast_effect_good
-			title = request_white_peace_interaction_recipient_toast
-			left_icon = scope:puppet_or_actor
-			right_icon = scope:secondary_recipient
-			if = {
-				limit = {
-					OR = {
-						rite = {
-							OR = {
-								has_tenet_status = { tenet = tenet_peace_of_god status = core }
-								has_tenet_status = { tenet = tenet_pacifism status = core }
-								has_tenet_status = { tenet = tenet_dharmic_pacifism status = core }
-							}
-						}
-						any_personal_tenet = {
-							OR = {
-								this = tenet:tenet_peace_of_god
-								this = tenet:tenet_pacifism
-								this = tenet:tenet_dharmic_pacifism
-							}
-						}
-					}
-				}
-				change_spiritual_fulfillment = minor_spiritual_fulfillment_value
-			}
-			else_if = {
-				limit = {
-					NOT = { has_character_modifier = pam_white_peace_enforcer_modifier }
-				}
-				add_character_modifier = {
-					modifier = pam_white_peace_enforcer_modifier
-					years = 10
-				}
-			}
-			if = {
-				limit = { has_any_nickname = no }
-				hidden_effect = {
-					random = {
-						chance = {
-							value = 1
-							if = {
-								limit = { is_ai = no }
-								add = 9
-							}
-						}
-						give_nickname = nick_the_peacemaker
-					}
-				}
-			}
-		}
-	}
-	scope:secondary_recipient = {
-		if = {
-			limit = { is_ai = yes }
-			add_opinion = {
-				target = scope:recipient
-				modifier = pam_enforced_white_peace_opinion
-			}
-		}
-		trigger_event = pam_interactions_events.0080
-	}
-	# if = {
-	# 	limit = {
-	# 		situation:the_christian_church ?= {
-	# 			situation_top_has_catalyst = catalyst_the_christian_church_white_peace_enforced
-	# 		}
-	# 	}
-	# 	situation:the_christian_church = {
-	# 		trigger_situation_catalyst = catalyst_the_christian_church_white_peace_enforced
-	# 	}
-	# }
 	scope:puppet_or_actor = {
 		if = {
 			limit = {
@@ -11236,27 +11306,20 @@ request_white_peace_interaction_effect = {
 			ACTOR = scope:puppet_or_actor
 			CLERIC = scope:recipient
 		}
-		send_interface_toast = {
-			type = event_toast_effect_neutral
-			title = request_white_peace_interaction_toast_title
-			custom_tooltip = request_white_peace_interaction_toast
-			left_icon = scope:recipient
-			right_icon = scope:secondary_recipient
-		}
 	}
 	if = {
-		limit = {
-			scope:is_puppet_action ?= yes
-			scope:actor != scope:recipient
-		}
-		scope:actor = {
-			send_interface_toast = {
-				type = event_toast_effect_neutral
-				title = request_white_peace_interaction_toast_title
-				custom_tooltip = request_white_peace_interaction_toast_puppeteer
-				left_icon = scope:puppet_or_actor
-				right_icon = scope:recipient
+		limit = { scope:secondary_recipient = { is_ai = no } }
+		custom_tooltip = request_white_peace_player_opponent_tt
+		scope:secondary_recipient = { trigger_event = pam_interactions_events.0084 }
+	}
+	else = {
+		pam_enforce_requested_white_peace_effect = yes
+		scope:secondary_recipient = {
+			add_opinion = {
+				target = scope:recipient
+				modifier = pam_enforced_white_peace_opinion
 			}
+			trigger_event = pam_interactions_events.0080
 		}
 	}
 }
@@ -12088,26 +12151,6 @@ pam_convert_court_to_rite_effect = {
 	}
 }
 
-# PAM - Faith counterpart of pam_convert_court_to_rite_effect: converts a ruler's court still on $OLD_FAITH$ to $FAITH$
-pam_convert_court_to_faith_effect = {
-	every_courtier_or_guest = {
-		limit = {
-			is_physically_able_ai = yes
-			faith = $OLD_FAITH$
-			NOT = { has_character_flag = ai_will_not_convert }
-		}
-		set_character_faith = $FAITH$
-	}
-	every_courtier_away = {
-		limit = {
-			is_physically_able_ai = yes
-			faith = $OLD_FAITH$
-			NOT = { has_character_flag = ai_will_not_convert }
-		}
-		set_character_faith = $FAITH$
-	}
-}
-
 # PAM Great Schism: shows $TT$, and $VALUE$ goes up when positive (zero still shows the tooltip)
 # Progress only goes up, and we do nothing once the schism has happened or been prevented
 # Warcraft - empty stub, the body below is commented out but excommunicate_character still calls it
@@ -12205,8 +12248,6 @@ pam_change_great_schism_progress_effect = {
 
 # Converters are root, with scope:old_rite the rite they left, when on_rite_change fires
 # # Flag spaces repeats and stops the event's own conversion from chaining
-# Warcraft - empty stub, the body below is commented out but religion_on_actions still calls it
-pam_schism_rite_conversion_dissent_effect = {}
 # pam_schism_rite_conversion_dissent_effect = {
 # 	if = {
 # 		limit = {
@@ -12366,8 +12407,6 @@ pam_schism_rite_conversion_dissent_effect = {}
 # 	}
 # }
 
-# Warcraft - empty stub, the body below is commented out but vanilla player_change_on_actions still calls it
-pam_offer_great_schism_stance_to_new_player_effect = {}
 # pam_offer_great_schism_stance_to_new_player_effect = {
 # 	if = {
 # 		limit = { pam_can_pick_great_schism_stance_trigger = yes }
@@ -12487,17 +12526,29 @@ pam_epidemic_spiritual_fulfillment_loss_effect = {
 }
 
 # PAM Epidemics: expects scope:epidemic, shown in epidemic arrival events
+# A large realm gets one of these for every outbreak in it, so we only charge each character once per cooldown
 pam_epidemic_arrival_spiritual_fulfillment_loss_effect = {
 	if = {
-		limit = { scope:epidemic = { outbreak_intensity = apocalyptic } }
-		pam_epidemic_spiritual_fulfillment_loss_effect = { AMOUNT = massive_spiritual_fulfillment_loss }
-	}
-	else_if = {
-		limit = { scope:epidemic = { outbreak_intensity = major } }
-		pam_epidemic_spiritual_fulfillment_loss_effect = { AMOUNT = major_spiritual_fulfillment_loss }
-	}
-	else = {
-		pam_epidemic_spiritual_fulfillment_loss_effect = { AMOUNT = medium_spiritual_fulfillment_loss }
+		limit = {
+			NOT = { has_character_flag = pam_epidemic_arrival_fulfillment_loss_cooldown }
+		}
+		hidden_effect = {
+			add_character_flag = {
+				flag = pam_epidemic_arrival_fulfillment_loss_cooldown
+				years = 3
+			}
+		}
+		if = {
+			limit = { scope:epidemic = { outbreak_intensity = apocalyptic } }
+			pam_epidemic_spiritual_fulfillment_loss_effect = { AMOUNT = massive_spiritual_fulfillment_loss }
+		}
+		else_if = {
+			limit = { scope:epidemic = { outbreak_intensity = major } }
+			pam_epidemic_spiritual_fulfillment_loss_effect = { AMOUNT = major_spiritual_fulfillment_loss }
+		}
+		else = {
+			pam_epidemic_spiritual_fulfillment_loss_effect = { AMOUNT = medium_spiritual_fulfillment_loss }
+		}
 	}
 }
 
@@ -13196,11 +13247,17 @@ ecclesiastical_title_bestowing_clerical_hesitation_effect = {
 # Punishing/executing a proven witch
 pam_witch_justice_fulfillment_effect = {
 	if = {
-		limit = { rite = { rite_has_parameter = witchcraft_illegal } }
+		limit = {
+			is_playable_character = yes
+			rite = { rite_has_parameter = witchcraft_illegal }
+		}
 		change_spiritual_fulfillment = medium_spiritual_fulfillment_value
 	}
 	else_if = {
-		limit = { rite = { rite_has_parameter = witchcraft_accepted } }
+		limit = {
+			is_playable_character = yes
+			rite = { rite_has_parameter = witchcraft_accepted }
+		}
 		change_spiritual_fulfillment = major_spiritual_fulfillment_loss
 	}
 	# witchcraft_shunned: no SF either way
@@ -13238,8 +13295,8 @@ add_clerical_region_with_non_christian_capital_effect = {
 	$REGION_TITLE$ ?= {
 		if = {
 			limit = {
-				holder.religion ?= religion:tyrism_religion #Warcraft
-				NOT = { title_province.religion ?= religion:tyrism_religion }
+				holder ?= { like_christianity_religion_trigger = yes } # Warcraft
+				NOT = { title_province ?= { like_christianity_religion_trigger = yes } } # Warcraft
 			}
 			scope:core_region = { add_clerical_realm_to_sub_region = prev }
 		}
@@ -13452,6 +13509,7 @@ ecclesiastical_de_jure_shifting_effect = {
 							random = {
 								chance = 10
 								set_county_faith = $DE_JURE_MASTER$.faith
+								set_county_rite = $DE_JURE_MASTER$.rite
 							}
 						}
 					}
@@ -13553,25 +13611,24 @@ ecclesiastical_de_jure_shifting_effect = {
 pam_cardinal_vacancy_on_death_effect = {
 	if = {
 		limit = {
-			has_pam_dlc_trigger = yes
 			OR = {
 				exists = clerical_elector_title
 				has_character_flag = cardinal_flag
 			}
-			#OR = {
+			OR = {
 				exists = faith.religious_head
-				#exists = title:k_papal_state.holder
-			#}
+				# exists = title:k_papal_state.holder # Warcraft - no papacy title in GoA
+			}
 			faith = {
 				has_doctrine_parameter = has_clerical_electors
-				any_clerical_elector_title = { count < 10 }
+				any_clerical_elector_title = { count <= 10 }
 			}
 		}
 		if = {
 			limit = { exists = faith.religious_head }
 			faith.religious_head = { save_scope_as = head_of_faith }
-		} 
-		# Warcraft
+		}
+		# Warcraft - no papacy title in GoA
 		# else = {
 		# 	title:k_papal_state.holder = { save_scope_as = head_of_faith }
 		# }
@@ -13586,11 +13643,16 @@ pam_cardinal_vacancy_on_death_effect = {
 							is_alive = yes
 							is_adult = yes
 							is_incapable = no
-							NOT = { has_trait = excommunicated }
-							NOT = { exists = clerical_elector_title }
+							NOR = { 
+								has_trait = excommunicated
+								exists = clerical_elector_title
+								exists = var:is_considered_for_cardinal_appointment_var
+							}
 							this != scope:head_of_faith
 							pam_can_hold_cardinalate_trigger = yes
 							pam_pope_is_head_of_faith_or_rite_trigger = yes
+							pam_ai_cardinal_candidate_is_immersive_trigger = yes
+							pam_is_antipope_trigger = no
 						}
 					}
 					order_by = holder.piety_level
@@ -13598,9 +13660,10 @@ pam_cardinal_vacancy_on_death_effect = {
 					check_range_bounds = no
 					holder = {
 						save_scope_as = cardinal_candidate
+						set_variable = is_considered_for_cardinal_appointment_var
 						trigger_event = {
 							id = pam_clergy_events.0040
-							days = 3
+							days = { 1 3 }
 						}
 					}
 				}
@@ -13620,6 +13683,8 @@ pam_cardinal_vacancy_on_death_effect = {
 							this != scope:head_of_faith
 							pam_can_hold_cardinalate_trigger = yes
 							pam_pope_is_head_of_faith_or_rite_trigger = yes
+							pam_ai_cardinal_candidate_is_immersive_trigger = yes
+							pam_is_antipope_trigger = no
 						}
 					}
 					order_by = holder.piety_level
@@ -13702,7 +13767,10 @@ pam_make_clerical_ruler_puppet_effect = {
 
 pam_generic_set_puppet_interaction_side_effects = {
 	if = {
-		limit = { scope:hook ?= yes }
+		limit = { # The AI reply arrives days after sending, by when the hook can be on cooldown
+			scope:hook ?= yes
+			has_usable_hook = scope:recipient
+		}
 		use_hook = scope:recipient
 	}
 	if = {
@@ -13895,11 +13963,17 @@ pam_generic_set_puppet_interaction_side_effects = {
 					is_adult = yes
 				}
 				add_stress = massive_stress_gain
-				change_spiritual_fulfillment = massive_spiritual_fulfillment_loss
+				if = {
+					limit = { is_playable_character = yes }
+					change_spiritual_fulfillment = massive_spiritual_fulfillment_loss
+				}
 			}
 			else = {
 				add_stress = major_stress_gain
-				change_spiritual_fulfillment = major_spiritual_fulfillment_loss
+				if = {
+					limit = { is_playable_character = yes }
+					change_spiritual_fulfillment = major_spiritual_fulfillment_loss
+				}
 			}
 			add_character_modifier = {
 				modifier = deranging_puppeteer_modifier
@@ -14880,3 +14954,27 @@ pam_reform_order_effect = {
 	}
 }
 
+detach_rite_to_new_faith_effect = { # handled in one place so we don't repeat this script
+	# Warcraft - no Iberian/Persian struggle in GoA
+	# if = { # Iberian Struggle
+	# 	limit = { struggle:iberian_struggle ?= { is_faith_involved_in_struggle = $RITE$.faith } }
+	# 	save_scope_as = involved_iberian_struggle
+	# }
+	# if = { # Iranian Intermezzo
+	# 	limit = { struggle:persian_struggle ?= { is_faith_involved_in_struggle = $RITE$.faith } }
+	# 	save_scope_as = involved_persian_struggle
+	# }
+	detach_rite_to_new_faith = {
+		target = $RITE$
+		save_scope_as = faith
+	}
+	# Warcraft - no Iberian/Persian struggle in GoA
+	# if = { # Iberian Struggle
+	# 	limit = { exists = scope:involved_iberian_struggle }
+	# 	hidden_effect = { struggle:iberian_struggle = { set_faith_as_involved = scope:faith } }
+	# }
+	# if = { # Iranian Intermezzo
+	# 	limit = { exists = scope:involved_persian_struggle }
+	# 	hidden_effect = { struggle:persian_struggle = { set_faith_as_involved = scope:faith } }
+	# }
+}
