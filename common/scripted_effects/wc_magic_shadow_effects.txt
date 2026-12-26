@@ -691,6 +691,118 @@ cast_ascension_effect = {
     }
 }
 
+# A ruler's route governs future actions, never personal progress.
+wc_ascension_clear_route_effect = {
+    remove_variable = wc_evolution_master
+    remove_variable = wc_evolution_cycle_id
+}
+
+# Resolve each ruler independently. Neither hierarchy iterator guarantees order.
+wc_ascension_refresh_route_effect = {
+    clear_saved_scope = wc_nearest_organizer
+    if = {
+        limit = { is_ruler = yes wc_ascension_active_trigger = no exists = liege }
+        if = {
+            limit = { liege = { wc_ascension_active_trigger = yes } }
+            liege = { save_temporary_scope_as = wc_nearest_organizer }
+        }
+        else = {
+            every_liege_or_above = {
+                limit = { wc_ascension_active_trigger = yes }
+                if = {
+                    limit = { NOT = { exists = scope:wc_nearest_organizer } }
+                    save_temporary_scope_as = wc_nearest_organizer
+                }
+                else_if = {
+                    limit = { is_vassal_or_below_of = scope:wc_nearest_organizer }
+                    save_temporary_scope_as = wc_nearest_organizer
+                }
+            }
+        }
+    }
+    if = {
+        limit = { exists = scope:wc_nearest_organizer }
+        if = {
+            limit = {
+                NAND = {
+                    var:wc_evolution_master ?= scope:wc_nearest_organizer
+                    var:wc_evolution_cycle_id ?= scope:wc_nearest_organizer.var:wc_ascension_cycle_id
+                }
+            }
+            set_variable = { name = wc_evolution_master value = scope:wc_nearest_organizer }
+            set_variable = { name = wc_evolution_cycle_id value = scope:wc_nearest_organizer.var:wc_ascension_cycle_id }
+        }
+    }
+    else_if = {
+        limit = { wc_ascension_has_route_trigger = yes }
+        wc_ascension_clear_route_effect = yes
+    }
+}
+
+# Only a branch moving into or out of a cycle needs an update.
+wc_ascension_vassal_changed_effect = {
+    if = {
+        limit = {
+            is_alive = yes
+            wc_ascension_active_trigger = no
+            OR = {
+                wc_ascension_has_route_trigger = yes
+                liege ?= { OR = { wc_ascension_active_trigger = yes wc_ascension_has_route_trigger = yes } }
+            }
+        }
+        wc_ascension_refresh_route_effect = yes
+        every_vassal_or_below = { wc_ascension_refresh_route_effect = yes }
+    }
+}
+
+# Close before the result window. Deeper cycles retain their own branches.
+wc_ascension_close_routes_effect = {
+    remove_variable = wc_ascension_cycle_open
+    wc_ascension_refresh_route_effect = yes
+    every_vassal_or_below = {
+        limit = { var:wc_evolution_master ?= prev }
+        wc_ascension_refresh_route_effect = yes
+    }
+}
+
+wc_ascension_clear_personal_ep_effect = {
+    remove_variable = wc_ep_owner
+    remove_variable = wc_ep_cycle_id
+    remove_variable = wc_evolution_points
+}
+
+wc_ascension_cycle_cleanup_effect = {
+    save_temporary_scope_as = wc_closing_organizer
+    every_in_list = {
+        variable = ascendants
+        limit = { wc_ascension_ep_belongs_to_trigger = { OWNER = scope:wc_closing_organizer } }
+        wc_ascension_clear_personal_ep_effect = yes
+    }
+    clear_variable_list = ascendants
+    # Remove variables
+    remove_variable = wc_ascension_points
+    remove_variable = wc_ascends
+    remove_variable = top_ascendant
+    remove_variable = top_ascendant_points
+    remove_variable = wc_eps_from_birth
+    remove_variable = wc_eps_from_death
+    remove_variable = wc_eps_from_level_gain
+    remove_variable = wc_eps_from_trait_gain
+    remove_variable = wc_eps_from_age_up
+    remove_variable = wc_eps_from_culture_change
+    remove_variable = wc_eps_from_faith_change
+    remove_variable = wc_eps_from_prison
+    remove_variable = wc_eps_from_hook_used
+    remove_variable = wc_eps_from_stress
+    remove_variable = wc_eps_from_title_gain
+    remove_variable = wc_eps_from_war
+    remove_variable = wc_eps_from_scheme
+    remove_variable = wc_eps_from_lifestyle
+    remove_variable = wc_eps_from_travel
+    remove_variable = wc_eps_from_spell
+    remove_variable = wc_eps_from_marriage
+}
+
 # Character scope: the ruler conducting the cycle.
 wc_ascension_refresh_leader_effect = {
     save_temporary_scope_as = wc_ascension_owner
@@ -700,7 +812,7 @@ wc_ascension_refresh_leader_effect = {
         variable = ascendants
         limit = {
             is_alive = yes
-            var:wc_evolution_master ?= scope:wc_ascension_owner
+            wc_ascension_ep_belongs_to_trigger = { OWNER = scope:wc_ascension_owner }
             has_variable = wc_evolution_points
         }
         order_by = wc_spell_ascension_eps_value_courtier
@@ -717,9 +829,12 @@ wc_ascension_refresh_leader_effect = {
 # Their past contributions remain in the ruler's total.
 wc_ascension_unregister_effect = {
     save_temporary_scope_as = wc_departing_ascendant
-    var:wc_evolution_master ?= {
+    var:wc_ep_owner ?= {
         if = {
-            limit = { is_alive = yes }
+            limit = {
+                is_alive = yes
+                var:wc_ascension_cycle_id ?= scope:wc_departing_ascendant.var:wc_ep_cycle_id
+            }
             remove_list_variable = { name = ascendants target = scope:wc_departing_ascendant }
             if = {
                 limit = { var:top_ascendant ?= scope:wc_departing_ascendant }
@@ -727,38 +842,72 @@ wc_ascension_unregister_effect = {
             }
         }
     }
-    remove_variable = wc_evolution_master
-    remove_variable = wc_evolution_points
+    wc_ascension_clear_personal_ep_effect = yes
 }
 
-ascension_checker_effect = {
+# Called on a ruler without an active ritual. Empty routes are normal.
+wc_ascension_credit_route_effect = {
     if = {
-        limit = {
-            is_alive = yes
-            exists = liege
-            any_liege_or_above = { wc_ascension_active_trigger = yes }
-        }
-        # Credit the character whose action completed, including non-spell sources.
-        save_temporary_scope_as = wc_ascension_actor
-        every_liege_or_above = {
-            limit = { wc_ascension_active_trigger = yes }
+        limit = { wc_ascension_route_valid_trigger = yes }
+        var:wc_evolution_master = {
             ascension_add_eps = { COURTIER = scope:wc_ascension_actor SOURCE = $SOURCE$ }
         }
     }
-}
-ascension_add_eps = {
-    save_scope_as = master
-    save_scope_value_as = {
-        name = ep_source
-        value = flag:$SOURCE$
-    }
-    $COURTIER$ = {
-        save_scope_as = ascended
-        save_scope_value_as = {
-            name = wc_ep_gain_value
-            value = wc_ep_gain
+    else = {
+        wc_ascension_refresh_route_effect = yes
+        if = {
+            limit = { wc_ascension_route_valid_trigger = yes }
+            var:wc_evolution_master = {
+                ascension_add_eps = { COURTIER = scope:wc_ascension_actor SOURCE = $SOURCE$ }
+            }
         }
     }
+}
+
+# The completed spell already runs on the actual caster, including orders.
+ascension_checker_effect = {
+    if = {
+        limit = { wc_spell_participant_present_trigger = yes wc_ascension_active_trigger = no }
+        if = {
+            limit = { is_ruler = yes }
+            if = {
+                limit = { wc_ascension_has_route_trigger = yes }
+                save_temporary_scope_as = wc_ascension_actor
+                wc_ascension_credit_route_effect = { SOURCE = $SOURCE$ }
+            }
+        }
+        else_if = {
+            limit = {
+                exists = employer
+                is_courtier_of = employer
+                employer = { OR = { wc_ascension_active_trigger = yes wc_ascension_has_route_trigger = yes } }
+            }
+            save_temporary_scope_as = wc_ascension_actor
+            employer = {
+                if = {
+                    limit = { wc_ascension_active_trigger = yes }
+                    ascension_add_eps = { COURTIER = scope:wc_ascension_actor SOURCE = $SOURCE$ }
+                }
+                else = { wc_ascension_credit_route_effect = { SOURCE = $SOURCE$ } }
+            }
+        }
+    }
+}
+
+ascension_add_eps = {
+    save_scope_as = master
+    save_scope_value_as = { name = ep_source value = flag:$SOURCE$ }
+    $COURTIER$ = {
+        save_scope_as = ascended
+        save_scope_value_as = { name = wc_ep_gain_value value = wc_ep_gain }
+    }
+    if = {
+        limit = { scope:wc_ep_gain_value > 0 }
+        wc_ascension_commit_ep_effect = { SOURCE = $SOURCE$ }
+    }
+}
+
+wc_ascension_commit_ep_effect = {
     if = {
         limit = {
             NOT = { has_variable = wc_eps_from_$SOURCE$ } 
@@ -778,17 +927,15 @@ ascension_add_eps = {
     }
     scope:ascended = {
         if = {
-            limit = { NOT = { var:wc_evolution_master ?= scope:master } }
+            limit = { NOT = { wc_ascension_ep_belongs_to_trigger = { OWNER = scope:master } } }
             if = {
-                limit = { has_variable = wc_evolution_master }
+                limit = { has_variable = wc_ep_owner }
                 wc_ascension_unregister_effect = yes
             }
-            set_variable = { name = wc_evolution_master value = scope:master }
-            scope:master = { add_to_variable_list = { name = ascendants target = scope:ascended } }
-        }
-        if = {
-            limit = { NOT = { has_variable = wc_evolution_points } }
+            set_variable = { name = wc_ep_owner value = scope:master }
+            set_variable = { name = wc_ep_cycle_id value = scope:master.var:wc_ascension_cycle_id }
             set_variable = { name = wc_evolution_points value = 0 }
+            scope:master = { add_to_variable_list = { name = ascendants target = scope:ascended } }
         }
         change_variable = {
             name = wc_evolution_points
