@@ -17,6 +17,7 @@
 	"constants.fxh"
 	"standardfuncsgfx.fxh"
 	"parallax.fxh"
+	"pdxmesh_vfx.fxh"
 	# MOD(godherja)
 	"GH_portrait_effects.fxh"
 	# END MOD
@@ -1328,11 +1329,11 @@ PixelShader =
 				#else
 					#ifdef VARIATIONS_ENABLED
 					// see portrait_user_data.fxh - it explains data layout for userdata
-					// we append hover value after _BodyPartIndex, so
-					// it's a float under index 1 in float4 element of Data array
+						// we append hover value after SCoatOfArmsTileData, so
+						// it's a float under index 2 in float4 element of Data array
 					// if portrait accessory use data layout changes, this will also break
-						static const int USER_DATA_HOVER_SLOT = 25;
-					float AppliedHover = GetUserData( Input.InstanceIndex, USER_DATA_HOVER_SLOT ).g;
+						static const int USER_DATA_HOVER_SLOT = 26;
+						float AppliedHover = GetUserData( Input.InstanceIndex, USER_DATA_HOVER_SLOT ).b;
 					#else
 					// if the effect doesn't have variations and is intended for a court artifact on a pedestal,
 					// then hover data is the only thing set for the entity
@@ -2800,7 +2801,31 @@ Effect snap_to_terrain_alpha_to_coverage_selection
 	PixelShader = "PS_noop"
 }
 
+Effect snap_to_terrain_alpha_cutout_selection
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_terrain_blend_selection
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
 Effect sine_flag_animation_selection
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlas_selection
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlas_selection_mapobject
 {
 	VertexShader = "VS_standard"
 	PixelShader = "PS_noop"
@@ -3085,13 +3110,49 @@ Effect snap_to_terrain_alpha_to_coverage
 	PixelShader = "PS_noop"
 }
 
+Effect snap_to_terrain_alpha_cutout
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_terrain_blend
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
 Effect snap_to_terrain_alpha_to_coverage_mapobject
 {
 	VertexShader = "VS_standard"
 	PixelShader = "PS_noop"
 }
 
+Effect snap_to_terrain_alpha_cutout_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_terrain_blend_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
 Effect snap_to_terrain_alpha_to_coverage_selection_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_cutout_selection_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect snap_to_terrain_alpha_terrain_blend_selection_mapobject
 {
 	VertexShader = "VS_standard"
 	PixelShader = "PS_noop"
@@ -3127,6 +3188,29 @@ Effect sine_flag_animation
 	PixelShader = "PS_noop"
 }
 
+Effect boat_bob_atlas
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlasShadow
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlas_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
+
+Effect boat_bob_atlasShadow_mapobject
+{
+	VertexShader = "VS_standard"
+	PixelShader = "PS_noop"
+}
 
 Effect portrait_anisotropic_hair
 {
