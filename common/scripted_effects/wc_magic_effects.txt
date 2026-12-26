@@ -1926,6 +1926,7 @@ wc_progress_tracked_spell_effect = {
                         spell_execute = { EFFECT = cast_$SPELL$_effect }
                         if = { # Chance to double cast if you have Evocation
                             limit = {
+                                is_alive = yes
                                 has_character_modifier = wc_evocation_character_modifier
                                 NOT = {
                                     spell_is_ritual_trigger = { SPELL = flag:$SPELL$ }
@@ -1941,6 +1942,7 @@ wc_progress_tracked_spell_effect = {
                         }
                         else_if = { # Chance to double cast if you have relentless proc
                             limit = {
+                                is_alive = yes
                                 has_character_flag = relentless_proc
                                 OR = {
                                     var:$SPELL$_class = flag:life 
@@ -1963,7 +1965,7 @@ wc_progress_tracked_spell_effect = {
 
                 # Register once after all applications, before cooldowns and finalization.
                 if = {
-                    limit = { scope:wc_installed_channel ?= flag:$SPELL$ }
+                    limit = { is_alive = yes scope:wc_installed_channel ?= flag:$SPELL$ }
                     if = {
                         limit = { NOT = { already_channeling_spell_trigger = { SPELL = flag:$SPELL$ } } }
                         save_spell_channel_variables = { SPELL = $SPELL$ }
@@ -1973,6 +1975,7 @@ wc_progress_tracked_spell_effect = {
 
                 if = {
                     limit = {
+                        is_alive = yes
                         wc_convoke_active_trigger = no
                     }
                     # Chance to expose secret
@@ -2009,74 +2012,78 @@ wc_progress_tracked_spell_effect = {
                 }
             }
 
-            # A block or a miss can bypass channel registration. Only release
-            # the reservation here. The paid upfront fee is not refundable.
+            # A hit can kill the caster. on_death already closed their spell state.
             if = {
-                limit = {
-                    spell_is_channeled_trigger = { SPELL = flag:$SPELL$ }
-                    NOT = { already_channeling_spell_trigger = { SPELL = flag:$SPELL$ } }
+                limit = { is_alive = yes }
+                # A block or a miss can bypass channel registration. Only release
+                # the reservation here. The paid upfront fee is not refundable.
+                if = {
+                    limit = {
+                        spell_is_channeled_trigger = { SPELL = flag:$SPELL$ }
+                        NOT = { already_channeling_spell_trigger = { SPELL = flag:$SPELL$ } }
+                    }
+                    wc_release_channel_cost_effect = { SPELL = $SPELL$ }
+                    if = {
+                        limit = { flag:$SPELL$ = flag:druid_forms }
+                        wc_remove_pending_druid_form_effect = yes
+                    }
                 }
-                wc_release_channel_cost_effect = { SPELL = $SPELL$ }
+
+                # A completed channel has spent its one-time fee.
                 if = {
                     limit = { flag:$SPELL$ = flag:druid_forms }
-                    wc_remove_pending_druid_form_effect = yes
+                    remove_variable = druid_forms_upfront_cost
                 }
-            }
-
-            # A completed channel has spent its one-time fee.
-            if = {
-                limit = { flag:$SPELL$ = flag:druid_forms }
-                remove_variable = druid_forms_upfront_cost
-            }
-            else_if = {
-                limit = { flag:$SPELL$ = flag:summon_demon }
-                remove_variable = summon_demon_upfront_cost
-            }
-
-            # Restore the completed spell after nested effects and cooldowns.
-            wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
-            if = { limit = { has_variable_list = wc_ai_trace_casts } wc_ai_trace_end_effect = { SPELL = $SPELL$ RESULT = finish } }
-            clear_saved_scope = wc_trace_hit
-            wc_finalize_spell_cast_effect = yes
-            # Consume once, outside hit, repeat and cooldown branches. Only expand valid element keys.
-            if = {
-                limit = { has_variable = $SPELL$_elemental_favour_change }
-                save_temporary_scope_value_as = {
-                    name = wc_spell_favour_delta
-                    value = var:$SPELL$_elemental_favour_change
+                else_if = {
+                    limit = { flag:$SPELL$ = flag:summon_demon }
+                    remove_variable = summon_demon_upfront_cost
                 }
-                switch = {
-                    trigger = flag:$TYPE$
-                    flag:elemental_fire = { wc_apply_spell_favour_effect = { ELEMENT = elemental_fire } }
-                    flag:elemental_water = { wc_apply_spell_favour_effect = { ELEMENT = elemental_water } }
-                    flag:elemental_earth = { wc_apply_spell_favour_effect = { ELEMENT = elemental_earth } }
-                    flag:elemental_air = { wc_apply_spell_favour_effect = { ELEMENT = elemental_air } }
-                }
-            }
 
-            # One charge per finalization, including Convoke itself (9 -> 8).
-            # Keep the last charge through all effects and cooldown checks.
-            if = {
-                limit = { has_variable = using_convoke }
+                # Restore the completed spell after nested effects and cooldowns.
+                wc_restore_spell_roles_effect = { SPELL = $SPELL$ }
+                if = { limit = { has_variable_list = wc_ai_trace_casts } wc_ai_trace_end_effect = { SPELL = $SPELL$ RESULT = finish } }
+                clear_saved_scope = wc_trace_hit
+                wc_finalize_spell_cast_effect = yes
+                # Consume once, outside hit, repeat and cooldown branches. Only expand valid element keys.
                 if = {
-                    limit = { var:using_convoke > 1 }
-                    change_variable = { name = using_convoke subtract = 1 }
+                    limit = { has_variable = $SPELL$_elemental_favour_change }
+                    save_temporary_scope_value_as = {
+                        name = wc_spell_favour_delta
+                        value = var:$SPELL$_elemental_favour_change
+                    }
+                    switch = {
+                        trigger = flag:$TYPE$
+                        flag:elemental_fire = { wc_apply_spell_favour_effect = { ELEMENT = elemental_fire } }
+                        flag:elemental_water = { wc_apply_spell_favour_effect = { ELEMENT = elemental_water } }
+                        flag:elemental_earth = { wc_apply_spell_favour_effect = { ELEMENT = elemental_earth } }
+                        flag:elemental_air = { wc_apply_spell_favour_effect = { ELEMENT = elemental_air } }
+                    }
                 }
-                else = { remove_variable = using_convoke }
-            }
 
-            wc_clear_spell_preparation_effect = { SPELL = $SPELL$ }
-            if = {
-                limit = { NOT = { already_channeling_spell_trigger = { SPELL = flag:$SPELL$ } } }
-                wc_clear_spell_payload_effect = { SPELL = $SPELL$ }
+                # One charge per finalization, including Convoke itself (9 -> 8).
+                # Keep the last charge through all effects and cooldown checks.
+                if = {
+                    limit = { has_variable = using_convoke }
+                    if = {
+                        limit = { var:using_convoke > 1 }
+                        change_variable = { name = using_convoke subtract = 1 }
+                    }
+                    else = { remove_variable = using_convoke }
+                }
+
+                wc_clear_spell_preparation_effect = { SPELL = $SPELL$ }
+                if = {
+                    limit = { NOT = { already_channeling_spell_trigger = { SPELL = flag:$SPELL$ } } }
+                    wc_clear_spell_payload_effect = { SPELL = $SPELL$ }
+                }
+                else_if = {
+                    # Only a commissioned summon needs its original payer after resolution.
+                    limit = { NOT = { flag:$SPELL$ = flag:summon_demon } }
+                    remove_variable = $SPELL$_initiator
+                    remove_variable = $SPELL$_cast_mode
+                }
+                wc_clear_spell_result_effect = yes
             }
-            else_if = {
-                # Only a commissioned summon needs its original payer after resolution.
-                limit = { NOT = { flag:$SPELL$ = flag:summon_demon } }
-                remove_variable = $SPELL$_initiator
-                remove_variable = $SPELL$_cast_mode
-            }
-            wc_clear_spell_result_effect = yes
         }
     }
 
