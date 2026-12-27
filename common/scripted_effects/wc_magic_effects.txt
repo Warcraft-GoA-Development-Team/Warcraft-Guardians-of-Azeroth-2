@@ -5693,11 +5693,7 @@ wc_book_try_school_effect = {
 
 wc_book_default_school_effect = {
     if = {
-        limit = { has_variable = current_spell_class }
-        wc_book_fill_school_effect = yes
-    }
-    else_if = {
-        limit = { has_variable_list = known_spells }
+        limit = { NOT = { has_variable = current_spell_class } has_variable_list = known_spells }
         if = {
             limit = { exists = var:wc_book_last_school }
             wc_book_try_school_effect = { SCHOOL = var:wc_book_last_school }
@@ -5784,7 +5780,244 @@ wc_book_open_effect = {
         remove_variable = current_secondary_interaction_target
         remove_variable = current_spell_class
         clear_variable_list = current_spell_list
+        if = {
+            limit = { exists = scope:wc_book_source_school }
+            wc_book_try_school_effect = { SCHOOL = scope:wc_book_source_school }
+        }
         wc_book_default_school_effect = yes
+    }
+}
+
+# One synchronous handoff. No pending spell, active cast, cost or cooldown changes owner.
+wc_book_snapshot_selection_effect = {
+    var:current_spell_class ?= { save_temporary_scope_as = wc_book_source_school }
+    var:current_spell_name ?= { save_temporary_scope_as = wc_book_spell }
+    var:current_target_type ?= { save_temporary_scope_as = wc_book_target_type }
+    var:spell_recipient ?= { save_temporary_scope_as = wc_book_single }
+    var:original_recipient ?= { save_temporary_scope_as = wc_book_source_owner }
+    var:create_portal_destination ?= { save_temporary_scope_as = wc_book_destination }
+    var:elemental_type ?= { save_temporary_scope_as = wc_book_element }
+    if = {
+        limit = { exists = var:current_spell_rank }
+        save_temporary_scope_value_as = { name = wc_book_rank value = var:current_spell_rank }
+    }
+    if = {
+        limit = { has_variable_list = spell_targets_list }
+        save_temporary_scope_value_as = { name = wc_book_group_selected value = yes }
+        every_in_list = { variable = spell_targets_list add_to_list = wc_book_group }
+    }
+}
+
+# Caster scope. Rank controls target type and mana cost, so resolve it before either.
+wc_book_prepare_spell_effect = {
+    set_variable = {
+        name = current_spell_name
+        value = scope:spell
+    }
+    clear_variable_list = spell_targets_list
+    set_basic_spell_rank_effect = yes
+    if = {
+        limit = {
+            exists = scope:wc_book_rank
+            scope:wc_book_rank > 1
+            var:current_spell_rank = 1
+        }
+        if = {
+            limit = {
+                scope:wc_book_rank = 3
+                has_unlocked_spell_rank_trigger = { SPELL = scope:spell SPELL_RANK = flag:rank_3 }
+            }
+            set_variable = { name = current_spell_rank value = 3 }
+        }
+        else_if = {
+            limit = { has_unlocked_spell_rank_trigger = { SPELL = scope:spell SPELL_RANK = flag:rank_2 } }
+            set_variable = { name = current_spell_rank value = 2 }
+        }
+    }
+    set_spell_target_type_effect = yes
+    if = {
+        limit = {
+            spell_is_harmful_trigger = {
+                SPELL = var:current_spell_name
+            }
+        }
+        remove_variable = recently_casted_by_helpful_only
+        set_variable = recently_casted_by_harmful_only
+    }
+    else_if = {
+        limit = {
+            spell_is_helpful_trigger = {
+                SPELL = var:current_spell_name
+            }
+        }
+        remove_variable = recently_casted_by_harmful_only
+        set_variable = recently_casted_by_helpful_only
+    }
+    set_variable = lieges_vassals_only
+}
+
+# Run on the player. A different school or a failed selection leaves the new spell list open.
+wc_book_restore_selection_effect = {
+    var:real_caster = {
+        remove_variable = current_spell_name
+        remove_variable = current_spell_rank
+        remove_variable = current_spell_mana_cost
+        remove_variable = current_target_type
+        remove_variable = current_raise_dead_type
+        remove_variable = original_recipient
+        remove_variable = spell_recipient
+        remove_variable = create_portal_destination
+        remove_variable = current_destination
+        clear_variable_list = spell_targets_list
+        clear_variable_list = target_titles
+        clear_variable_list = target_armies
+        if = {
+            limit = {
+                NOT = { exists = scope:wc_book_spell }
+                exists = scope:wc_book_single
+                scope:wc_book_single ?= { is_character_trigger = yes is_alive = yes }
+            }
+            # Opening the book from a character portrait can preselect a person before a spell.
+            set_variable = { name = spell_recipient value = scope:wc_book_single }
+        }
+    }
+    if = {
+        limit = {
+            exists = scope:wc_book_spell
+            exists = scope:wc_book_source_school
+            var:real_caster.var:current_spell_class ?= scope:wc_book_source_school
+            var:real_caster = { has_variable_list = current_spell_list }
+            var:real_caster = { is_target_in_variable_list = { name = current_spell_list target = scope:wc_book_spell } }
+        }
+        scope:wc_book_spell = { save_scope_as = spell }
+        if = {
+            limit = { wc_book_can_select_spell_trigger = yes }
+            var:real_caster = {
+                if = {
+                    limit = {
+                        OR = { scope:wc_book_element ?= flag:decay scope:wc_book_element ?= flag:spirit }
+                        OR = {
+                            var:current_spell_class = flag:elemental_fire
+                            var:current_spell_class = flag:elemental_water
+                            var:current_spell_class = flag:elemental_earth
+                            var:current_spell_class = flag:elemental_air
+                        }
+                    }
+                    set_variable = { name = elemental_type value = scope:wc_book_element }
+                }
+                wc_book_prepare_spell_effect = yes
+                if = {
+                    limit = { var:current_target_type ?= scope:wc_book_target_type }
+                    wc_book_restore_targets_effect = yes
+                }
+            }
+            wc_refresh_spellbook_targets_effect = yes
+        }
+    }
+}
+
+# Revalidate each entry against the new caster. A lower rank may require another target type.
+wc_book_restore_targets_effect = {
+    save_scope_as = wc_book_mage
+    if = {
+        limit = { var:current_target_type = flag:character exists = scope:wc_book_single }
+        if = {
+            limit = { var:current_spell_name = flag:blessed_bastion }
+            root = { save_temporary_scope_as = wc_book_single }
+        }
+        else_if = {
+            limit = { spell_target_is_only_self_trigger = { SPELL = var:current_spell_name } }
+            save_temporary_scope_as = wc_book_single
+        }
+        if = {
+            limit = { wc_book_candidate_trigger = { SPELL = var:current_spell_name TARGET = scope:wc_book_single CLASS = var:current_spell_class } }
+            set_variable = { name = spell_recipient value = scope:wc_book_single }
+        }
+    }
+    else_if = {
+        limit = { var:current_target_type = flag:character_list exists = scope:wc_book_group_selected }
+        every_in_list = {
+            list = wc_book_group
+            save_temporary_scope_as = wc_book_member
+            scope:caster = {
+                if = {
+                    limit = {
+                        has_max_targets_trigger = no
+                        wc_book_candidate_trigger = { SPELL = var:current_spell_name TARGET = scope:wc_book_member CLASS = var:current_spell_class }
+                    }
+                    add_to_variable_list = { name = spell_targets_list target = scope:wc_book_member }
+                }
+            }
+        }
+    }
+    else_if = {
+        limit = {
+            exists = scope:wc_book_source_owner
+            OR = {
+                var:current_target_type = flag:title
+                var:current_target_type = flag:title_list
+                wc_ai_army_target_type_trigger = { TYPE = var:current_target_type }
+            }
+            wc_book_candidate_trigger = { SPELL = var:current_spell_name TARGET = scope:wc_book_source_owner CLASS = var:current_spell_class }
+        }
+        set_variable = { name = original_recipient value = scope:wc_book_source_owner }
+        if = {
+            limit = { var:current_target_type = flag:title_list exists = scope:wc_book_group_selected }
+            every_in_list = {
+                list = wc_book_group
+                limit = {
+                    wc_book_title_trigger = yes
+                    trigger_if = {
+                        limit = { scope:wc_book_mage.var:current_spell_name = flag:blessed_bastion }
+                        wc_bastion_duchy_valid_trigger = { OWNER = root }
+                    }
+                    trigger_else = { always = yes }
+                }
+                scope:caster = {
+                    if = {
+                        limit = { has_max_targets_trigger = no }
+                        add_to_variable_list = { name = spell_targets_list target = prev }
+                    }
+                }
+            }
+        }
+        else_if = {
+            limit = {
+                var:current_target_type = flag:title
+                exists = scope:wc_book_single
+                scope:wc_book_single ?= { wc_book_title_trigger = yes }
+            }
+            set_variable = { name = spell_recipient value = scope:wc_book_single }
+        }
+        else_if = {
+            limit = {
+                wc_ai_army_target_type_trigger = { TYPE = var:current_target_type }
+                exists = scope:wc_book_single
+                scope:wc_book_single ?= { army_owner ?= scope:wc_book_source_owner wc_book_army_trigger = yes }
+            }
+            set_variable = { name = spell_recipient value = scope:wc_book_single }
+        }
+    }
+    if = {
+        limit = {
+            var:current_spell_name = flag:create_portal
+            exists = scope:wc_book_destination
+            OR = { exists = var:spell_recipient has_variable_list = spell_targets_list }
+            wc_portal_route_valid_trigger = {
+                RANK = var:current_spell_rank SINGLE = var:spell_recipient GROUP = spell_targets_list
+                DEST = scope:wc_book_destination ACTIVE = no
+            }
+        }
+        set_variable = { name = create_portal_destination value = scope:wc_book_destination }
+    }
+    if = {
+        limit = {
+            OR = {
+                exists = var:spell_recipient
+                AND = { var:current_spell_name = flag:epidemic exists = var:original_recipient }
+            }
+        }
+        set_spell_secondary_interaction_effect = { SPELL = var:current_spell_name }
     }
 }
 
