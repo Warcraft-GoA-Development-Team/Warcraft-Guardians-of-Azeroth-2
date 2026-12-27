@@ -1,4 +1,9 @@
-﻿# Be aware that the actual granting of the title happens in code!
+﻿# Interactions for players granting titles to their vassals.
+#
+# Implementation note:
+# NPC/AI does not invoke 'grant_titles_interaction' or 'grant_governorship_interaction' by traditional means.
+# Granting titles is instead handled by custom C++ code which picks the appropriate one given character properties.
+#
 # Extra custom Grant Titles functionality:
 # - scope:government_type may be set when a specific government type will be switched to with the title grant (not set = default government type)
 #
@@ -30,9 +35,8 @@ grant_titles_interaction = {
 		NOT = { scope:recipient = { has_character_flag = is_void_leader } }  # Warcraft
 		scope:puppet_or_actor != scope:recipient
 		scope:puppet_or_actor ?= {
-			NOT = {
-				government_has_flag = cannot_be_vassal_or_liege
-			}
+			is_landless_adventurer = no
+			is_landless_merchant = no
 		}
 		scope:recipient = {
 			OR = {
@@ -92,6 +96,7 @@ grant_titles_interaction = {
 				limit = { is_ruler = no }
 				is_imprisoned = no
 			}
+			NOT = { is_imprisoned_by = scope:puppet_or_actor }
 			# DON'T TAKE OTHER PLAYERS' ACCLAIMED KNIGHTS
 			custom_description = {
 				text = grant_title_stealing_acclaimed_knight
@@ -160,6 +165,78 @@ grant_titles_interaction = {
 				}
 			}
 		}
+
+		# When republics grant titles to other republics
+		trigger_if = {
+			limit = {
+				scope:actor = { government_has_flag = government_is_republic }
+				scope:recipient = { government_has_flag = government_is_republic }
+				scope:target = { is_noble_family_title = no } # For tooltip reasons, so we don't show more than necessary
+			}
+			# Republic governors can only hold titles neighboring any existing titles
+			scope:recipient = {
+				# Landed being granted additional land
+				trigger_if = {
+					limit = {
+						is_landed = yes
+						scope:target = { is_noble_family_title = no }
+					}
+					# Grant County
+					trigger_if = {
+						limit = { scope:target.tier = tier_county }
+						republic_can_grant_county_to_landed_trigger = yes 
+					}
+					# Grant Duchy+
+					trigger_else = { republic_can_grant_duchy_or_higher_to_landed_trigger = yes }
+				}
+				# Landless being granted land for first time
+				trigger_else = {
+					# Duchy+ must be de jure above selected counties
+					trigger_if = {
+						limit = { scope:target.tier > tier_county }
+						republic_can_grant_duchy_or_higher_to_landless_trigger = yes
+					}
+					# County must be neighbor or de jure below selected titles
+					trigger_else = {
+						custom_tooltip = {
+							text = republic_title_must_be_neighboring_desc
+							trigger_if = {
+								limit = {
+									any_in_list = {
+										list = target_titles
+										count > 1
+									}
+								}
+								any_in_list = {
+									list = target_titles
+									count = all
+									trigger_if = {
+										limit = { tier = tier_barony }
+										de_jure_liege = { is_in_list = target_titles }
+									}
+									trigger_else_if = {
+										limit = { tier = tier_county }
+										OR = {
+											any_title_to_title_neighboring_county = { is_in_list = target_titles }
+											any_in_de_jure_hierarchy = {
+												tier = tier_barony
+												is_in_list = target_titles
+											}
+										}
+									}
+									trigger_else = {
+										any_in_de_jure_hierarchy = {
+											tier = tier_county
+											is_in_list = target_titles
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 	}
 
 	can_be_picked_title = {
@@ -193,6 +270,16 @@ grant_titles_interaction = {
 				}
 				custom_tooltip = {
 					text = GRANT_TITLES_ITEM_CANT_GIVE_NOMADIC_TITLES_TO_NON_NOMADS_TITLE
+					always = no
+				}
+			}
+			trigger_if = {
+				limit = {
+					tier > tier_county
+					scope:recipient = { government_has_flag = government_is_herder }
+				}
+				custom_tooltip = {
+					text = GRANT_TITLES_ITEM_CANT_GIVE_ABOVE_COUNTY_TO_HERDER
 					always = no
 				}
 			}
@@ -276,6 +363,7 @@ grant_titles_interaction = {
 		custom_description = {
 			text = grant_titles_interaction_can_only_give_diarch_de_jure_liege_to_diarch
 			subject = scope:puppet_or_actor.diarch
+			object = scope:puppet_or_actor
 			NAND = {
 				# Only applies if we have an active diarchy.
 				scope:puppet_or_actor = { has_active_diarchy = yes }
@@ -321,8 +409,73 @@ grant_titles_interaction = {
 
 		custom_description = {
 			text = grant_titles_interaction_title_being_wagered
+			subject = scope:puppet_or_actor
 			NOT = {
 				scope:target = { has_variable = wagered_county }
+			}
+		}
+
+		# When republics grant titles to other republics
+		trigger_if = {
+			limit = {
+				scope:actor = { government_has_flag = government_is_republic }
+				scope:recipient = { government_has_flag = government_is_republic }
+				scope:target = { is_noble_family_title = no } # For tooltip reasons, so we don't show more than necessary
+			}
+			# Republic governors can only hold titles neighboring any existing titles
+			scope:recipient = {
+				# Landed being granted additional land
+				trigger_if = {
+					limit = {
+						is_landed = yes
+						scope:target = { is_noble_family_title = no }
+					}
+					# Grant County
+					trigger_if = {
+						limit = { scope:target.tier = tier_county }
+						republic_can_grant_county_to_landed_trigger = yes 
+					}
+					# Grant Duchy+
+					trigger_else = { republic_can_grant_duchy_or_higher_to_landed_trigger = yes }
+				}
+				# Landless being granted land for first time
+				trigger_else = {
+					# Duchy+ must be de jure above selected counties
+					trigger_if = {
+						limit = { scope:target.tier > tier_county }
+						republic_can_grant_duchy_or_higher_to_landless_trigger = yes
+					}
+					# County must be neighbor or de jure below selected titles
+					trigger_else = {
+						custom_tooltip = {
+							text = republic_title_must_be_neighboring_desc
+							trigger_if = {
+								limit = {
+									any_in_list = {
+										list = target_titles
+										count > 0
+									}
+								}
+								OR = {
+									scope:target = {
+										OR = {
+											is_in_list = target_titles
+											any_title_to_title_neighboring_county = { is_in_list = target_titles }
+											trigger_if = {
+												limit = { tier = tier_barony }
+												de_jure_liege = { is_in_list = target_titles }
+											}
+										}
+									}
+									any_in_list = {
+										list = target_titles
+										is_de_jure_liege_or_above_target = scope:target
+									}
+								}
+							}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -1762,6 +1915,7 @@ grant_governorship_interaction = {
 		custom_description = {
 			text = grant_titles_interaction_can_only_give_diarch_de_jure_liege_to_diarch
 			subject = scope:puppet_or_actor.diarch
+			object = scope:puppet_or_actor
 			NAND = {
 				# Only applies if we have an active diarchy.
 				scope:puppet_or_actor = { has_active_diarchy = yes }
@@ -1778,6 +1932,7 @@ grant_governorship_interaction = {
 
 		custom_description = {
 			text = grant_titles_interaction_title_being_wagered
+			subject = scope:puppet_or_actor
 			NOT = {
 				scope:target = { has_variable = wagered_county }
 			}
