@@ -1308,13 +1308,18 @@ wc_magic_spell_events.2400 = {
     trigger = { wc_can_start_ascension_trigger = yes }
 
     immediate = {
-        if = {
-            limit = { NOT = { has_variable = wc_ascension_cycle_id } }
-            set_variable = { name = wc_ascension_cycle_id value = 0 }
-        }
-        change_variable = { name = wc_ascension_cycle_id add = 1 }
         save_scope_as = wc_ascension_organizer
-        save_scope_value_as = { name = wc_ascension_run value = var:wc_ascension_cycle_id }
+        save_scope_value_as = {
+            name = wc_ascension_run
+            value = {
+                value = 1
+                if = {
+                    limit = { has_variable = wc_ascension_cycle_id }
+                    add = var:wc_ascension_cycle_id
+                }
+            }
+        }
+        set_variable = { name = wc_ascension_cycle_id value = scope:wc_ascension_run }
         save_scope_value_as = { name = wc_ascension_days value = wc_spell_ascension_duration_days_value }
         set_variable = { name = wc_ascension_cycle_open value = yes }
         set_variable = { name = wc_ascension_points value = 0 }
@@ -1641,25 +1646,56 @@ wc_magic_spell_events.2410 = {
     }
 }
 
-# Cycle Ends
+# Cycle ends. The timer may run after the modifier expires.
+scripted_trigger wc_ascension_has_candidate_trigger = {
+    has_variable_list = ascendants
+    any_in_list = {
+        variable = ascendants
+        wc_ascension_candidate_trigger = { OWNER = root }
+    }
+}
+
+# The same snapshot supplies the actual award and the option tooltip.
 scripted_effect wc_ascension_ruler_reward_effect = {
-    wc_change_amount_mp_effect = {
-        CHANGE = add
-        VALUE = wc_mp_gain_ascension
-    }
-
-    wc_change_amount_max_mana_effect = {
-        CHANGE = add
-        VALUE = wc_max_mana_gain_ascension
-    }
-
-    add_prestige = wc_prestige_gain_ascension
-
+    wc_change_amount_mp_effect = { CHANGE = add VALUE = scope:wc_ascension_mp }
+    wc_change_amount_max_mana_effect = { CHANGE = add VALUE = scope:wc_ascension_mana }
+    add_prestige = scope:wc_ascension_prestige
     if = {
-        limit = {
-            faith.religion = { is_in_family = rf_shadow }
+        limit = { scope:wc_ascension_piety > 0 }
+        add_piety = scope:wc_ascension_piety
+    }
+}
+
+scripted_effect wc_ascension_finish_cycle_effect = {
+    # Both result events validate the organizer and run before entering immediate.
+    remove_variable = wc_ascension_cycle_open
+    wc_ascension_refresh_leader_effect = yes
+    clear_saved_scope = wc_ascension_winner
+    var:top_ascendant ?= { save_scope_as = wc_ascension_winner }
+    save_scope_value_as = { name = wc_ascension_total value = var:wc_ascension_points }
+    save_scope_value_as = { name = wc_ascension_count value = var:wc_ascends }
+    save_scope_value_as = { name = wc_ascension_mp value = wc_mp_gain_ascension }
+    save_scope_value_as = { name = wc_ascension_mana value = wc_max_mana_gain_ascension }
+    save_scope_value_as = { name = wc_ascension_prestige value = wc_prestige_gain_ascension }
+    save_scope_value_as = { name = wc_ascension_winner_prestige value = wc_prestige_gain_ascension_top }
+    save_scope_value_as = { name = wc_ascension_piety value = 0 }
+    if = {
+        limit = { faith.religion = { is_in_family = rf_shadow } }
+        save_scope_value_as = { name = wc_ascension_piety value = scope:wc_ascension_prestige }
+    }
+
+    # Reward effects can themselves generate new contributions.
+    wc_ascension_restore_routes_effect = yes
+    wc_ascension_cycle_cleanup_effect = yes
+    hidden_effect = { wc_ascension_ruler_reward_effect = yes }
+    scope:wc_ascension_winner ?= {
+        send_interface_toast = {
+            title = wc_magic_spell_events.2420
+            type = event_toast_effect_good
+            left_icon = root
+            right_icon = this
+            add_prestige = scope:wc_ascension_winner_prestige
         }
-        add_piety = wc_prestige_gain_ascension
     }
 }
 
@@ -1677,15 +1713,10 @@ wc_magic_spell_events.2420 = {
         animation = personality_bold
     }
 
-    # The modifier may already have expired when the timer fires.
     trigger = {
         wc_ascension_matches_cycle_trigger = yes
         wc_spell_participant_present_trigger = yes
-        has_variable_list = ascendants
-        any_in_list = {
-            variable = ascendants
-            wc_ascension_candidate_trigger = { OWNER = root }
-        }
+        wc_ascension_has_candidate_trigger = yes
     }
 
     on_trigger_fail = {
@@ -1696,39 +1727,22 @@ wc_magic_spell_events.2420 = {
                 trigger_event = wc_magic_spell_events.2421
             }
             else = {
-                # An absent organizer cannot collect rewards or keep a spent timer.
                 wc_ascension_close_routes_effect = yes
                 wc_ascension_cycle_cleanup_effect = yes
             }
         }
     }
 
-    immediate = {
-        wc_ascension_close_routes_effect = yes
-        wc_ascension_refresh_leader_effect = yes
-    }
-
-    lower_center_portrait = var:top_ascendant
+    immediate = { wc_ascension_finish_cycle_effect = yes }
+    lower_center_portrait = scope:wc_ascension_winner
 
     option = {
         name = wc_magic_spell_events.2420.opt
-        wc_ascension_ruler_reward_effect = yes
-        # The winner may die before the player closes the event.
-        var:top_ascendant ?= {
-            if = {
-                limit = { wc_ascension_candidate_trigger = { OWNER = root } }
-                send_interface_toast = {
-                    title = wc_magic_spell_events.2420
-                    type = event_toast_effect_good
-                    left_icon = root
-                    right_icon = this
-                    add_prestige = root.wc_prestige_gain_ascension_top
-                }
-            }
+        show_as_tooltip = {
+            wc_ascension_ruler_reward_effect = yes
+            scope:wc_ascension_winner ?= { add_prestige = scope:wc_ascension_winner_prestige }
         }
     }
-
-    after = { wc_ascension_cycle_cleanup_effect = yes }
 }
 
 # The ruler keeps the cycle's earnings even if no participant remains.
@@ -1743,8 +1757,9 @@ wc_magic_spell_events.2421 = {
     trigger = {
         wc_ascension_matches_cycle_trigger = yes
         wc_spell_participant_present_trigger = yes
+        wc_ascension_has_candidate_trigger = no
     }
-    immediate = { wc_ascension_close_routes_effect = yes }
+    immediate = { wc_ascension_finish_cycle_effect = yes }
 
     left_portrait = {
         character = root
@@ -1753,12 +1768,9 @@ wc_magic_spell_events.2421 = {
 
     option = {
         name = wc_magic_spell_events.2420.opt
-        wc_ascension_ruler_reward_effect = yes
+        show_as_tooltip = { wc_ascension_ruler_reward_effect = yes }
     }
-
-    after = { wc_ascension_cycle_cleanup_effect = yes }
 }
-
 
 scripted_effect please_old_ones_effect = {
     custom_tooltip = please_old_ones_effect.tt
