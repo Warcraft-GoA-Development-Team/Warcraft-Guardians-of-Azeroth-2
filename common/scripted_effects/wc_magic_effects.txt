@@ -994,6 +994,10 @@ spell_cast_effect = {
     }
     set_variable = { name = $SPELL$_cast_mode value = scope:wc_cast_mode }
     if = {
+        limit = { scope:wc_cast_mode = flag:manual_order is_obedient_any = { TARGET = scope:initiator } }
+        set_variable = $SPELL$_obedient_order
+    }
+    if = {
         limit = { flag:$SPELL$ = flag:summon_demon exists = var:summon_demon_initiator }
         var:summon_demon_initiator = { set_variable = { name = wc_summon_caster value = prev } }
     }
@@ -1022,6 +1026,7 @@ spell_cast_effect = {
         remove_variable = current_secondary_interaction
         remove_variable = current_secondary_interaction_target
         remove_variable = casting_on_behalf
+        remove_variable = wc_book_client
         remove_magic_variables = yes
     }
 }
@@ -1692,6 +1697,7 @@ wc_clear_spell_payload_effect = {
     }
     remove_variable = $SPELL$_initiator
     remove_variable = $SPELL$_cast_mode
+    remove_variable = $SPELL$_obedient_order
 }
 
 # These two snapshots can coexist during a nested cancellation.
@@ -1768,6 +1774,18 @@ add_spell_progression_effect = {
     }
 }
 
+# Only override the book's preview while evaluating the active spell.
+wc_bind_order_timing_effect = {
+    if = {
+        limit = { has_variable = $SPELL$_obedient_order }
+        save_temporary_scope_value_as = { name = wc_order_timing value = flag:obedient }
+    }
+    else_if = {
+        limit = { has_variable = wc_book_client }
+        save_temporary_scope_value_as = { name = wc_order_timing value = flag:ordinary }
+    }
+}
+
 wc_progress_tracked_spell_effect = {
     change_variable = {
         name = $SPELL$_progress
@@ -1775,7 +1793,9 @@ wc_progress_tracked_spell_effect = {
     }
 
     # Instant spells have zero cast time. The last tick can also overshoot.
+    wc_bind_order_timing_effect = { SPELL = $SPELL$ }
     save_temporary_scope_value_as = { name = wc_cast_time value = wc_spell_$SPELL$_cast_time_value }
+    clear_saved_scope = wc_order_timing
 
     # Only rebuild roles when an intermediate validity check needs them.
     clear_saved_scope = wc_ai_army_side
@@ -2711,6 +2731,7 @@ wc_close_departing_spell_choices_effect = {
         wc_clear_spell_order_effect = yes
         remove_variable = current_secondary_interaction
         remove_variable = current_secondary_interaction_target
+        remove_variable = wc_book_client
         remove_magic_variables = yes
     }
 }
@@ -3045,6 +3066,7 @@ put_spell_on_cooldown_effect = {
     if = {
         limit = { NOT = { has_variable = $SPELL$_cd_end } }
         # Keep the rank local to this calculation, including interrupted casts.
+        wc_bind_order_timing_effect = { SPELL = $SPELL$ }
         save_temporary_scope_value_as = { name = wc_cd_rank value = $RANK$ }
         # Preserve the spell's own rounding, then round any fractional day up once.
         save_temporary_scope_value_as = {
@@ -3052,6 +3074,7 @@ put_spell_on_cooldown_effect = {
             value = { value = wc_spell_$SPELL$_cooldown_value ceiling = yes }
         }
         clear_saved_scope = wc_cd_rank
+        clear_saved_scope = wc_order_timing
         if = {
             limit = { scope:wc_cd_initial_days > 0 }
             set_variable = { name = $SPELL$_cd_duration value = scope:wc_cd_initial_days }
@@ -3101,6 +3124,7 @@ wc_clear_spell_picker_effect = {
             remove_variable = curse_or_disease
             remove_variable = current_secondary_interaction
             remove_variable = current_secondary_interaction_target
+            remove_variable = wc_book_client
             remove_magic_variables = yes
         }
     }
@@ -3113,11 +3137,6 @@ wc_confirm_spell_picker_effect = {
         limit = { wc_spell_picker_matches_trigger = { INTERACTION = $INTERACTION$ } }
         scope:actor.var:wc_pending_spell_caster = {
             wc_set_manual_spell_roles_effect = { PLAYER = scope:actor }
-            scope:controller = {
-                remove_variable = wc_pending_spell_caster
-                remove_variable = wc_pending_spell
-                remove_variable = wc_spell_order_basis
-            }
             switch = {
                 trigger = var:current_secondary_interaction
                 flag:wc_magic_fire_shield_interaction = {
@@ -3138,6 +3157,11 @@ wc_confirm_spell_picker_effect = {
                 }
                 flag:wc_magic_druid_forms_interaction = { wc_cast_druid_forms_effect = yes }
                 flag:wc_magic_summon_demon_interaction = { wc_confirm_summon_effect = yes }
+            }
+            scope:actor = {
+                remove_variable = wc_pending_spell_caster
+                remove_variable = wc_pending_spell
+                remove_variable = wc_spell_order_basis
             }
         }
     }
@@ -5899,11 +5923,12 @@ wc_book_default_school_effect = {
 wc_book_close_effect = {
     # The GUI closes immediately after dispatch, before a secondary choice is confirmed.
     if = {
-        limit = { NOT = { var:wc_pending_spell_caster ?= var:real_caster } }
+        limit = { NAND = { exists = var:real_caster var:wc_pending_spell_caster ?= var:real_caster } }
         remove_variable = wc_spell_order_basis
         var:real_caster ?= {
             remove_variable = current_secondary_interaction
             remove_variable = current_secondary_interaction_target
+            remove_variable = wc_book_client
             remove_magic_variables = yes
         }
     }
@@ -5912,6 +5937,10 @@ wc_book_close_effect = {
 }
 
 wc_book_take_order_effect = {
+    if = {
+        limit = { has_variable = casting_on_behalf }
+        wc_book_close_effect = yes
+    }
     wc_clear_spell_picker_effect = yes
     set_variable = { name = spellbook_open value = yes }
     set_variable = { name = casting_on_behalf value = $MAGE$ }
@@ -6249,6 +6278,7 @@ wc_clear_spell_order_effect = {
         var:casting_on_behalf = {
             remove_variable = current_secondary_interaction
             remove_variable = current_secondary_interaction_target
+            remove_variable = wc_book_client
             remove_magic_variables = yes
         }
     }
@@ -6283,10 +6313,7 @@ get_caster_effect = {
             }
             var:casting_on_behalf = {
                 save_scope_as = real_caster
-                if = {
-                    limit = { is_obedient_any = { TARGET = root } }
-                    add_character_flag = increased_mana_cost_subj
-                }
+                set_variable = { name = wc_book_client value = prev }
             }
         }
         else = { wc_revoke_spell_order_effect = yes }

@@ -505,6 +505,10 @@ wc_spell_order_access_trigger = {
         text = wc_spell_order_unavailable
         exists = $OWNER$
         this != $OWNER$
+        trigger_if = {
+            limit = { wc_has_manual_client_trigger = yes }
+            var:wc_book_client = $OWNER$
+        }
         wc_spell_participant_present_trigger = yes
         $OWNER$ = { wc_spell_participant_present_trigger = yes }
     }
@@ -531,6 +535,31 @@ wc_spell_order_access_trigger = {
         }
     }
     trigger_else = { always = no }
+}
+
+# A confirmed cast keeps its timing even after the player changes books.
+wc_obedient_spell_order_trigger = {
+    trigger_if = {
+        limit = { exists = scope:wc_order_timing }
+        scope:wc_order_timing = flag:obedient
+    }
+    trigger_else_if = {
+        limit = { wc_has_manual_client_trigger = yes }
+        is_obedient_any = { TARGET = var:wc_book_client }
+    }
+    trigger_else = { always = no }
+}
+
+# The client owns the book or the pending dialog. Check both ends of the link.
+wc_has_manual_client_trigger = {
+    var:wc_book_client ?= {
+        is_ai = no
+        is_alive = yes
+        OR = {
+            var:casting_on_behalf ?= prev
+            var:wc_pending_spell_caster ?= prev
+        }
+    }
 }
 
 # Called on the selected mage. Opening a personal book never requires a court task.
@@ -616,9 +645,36 @@ wc_book_can_select_spell_trigger = {
     }
 }
 
+# Only the manual confirmation path needs a second check after time spent in the book.
+wc_manual_spell_still_ready_trigger = {
+    trigger_if = {
+        limit = { exists = var:current_spell_name }
+        can_select_spell_trigger = { SPELL = var:current_spell_name }
+        can_cast_selected_spell_trigger = yes
+    }
+    trigger_else = { always = no }
+    trigger_if = {
+        limit = { exists = var:current_spell_name wc_ai_selecting_cast_trigger = yes wc_convoke_active_trigger = no }
+        trigger_if = {
+            limit = { var:current_spell_rank ?= 2 }
+            has_unlocked_spell_rank_trigger = { SPELL = var:current_spell_name SPELL_RANK = flag:rank_2 }
+        }
+        trigger_else_if = {
+            limit = { var:current_spell_rank ?= 3 }
+            has_unlocked_spell_rank_trigger = { SPELL = var:current_spell_name SPELL_RANK = flag:rank_3 }
+        }
+        trigger_else = { always = yes }
+        # The two upfront fees are checked by has_sufficient_mana_trigger.
+        trigger_if = {
+            limit = { NOR = { var:current_spell_name = flag:summon_demon var:current_spell_name = flag:druid_forms } }
+            execute_scoped_spell_trigger = { SPELL = var:current_spell_name TRIGGER = has_sufficient_mana_for_spell_trigger }
+        }
+    }
+}
+
 wc_can_confirm_spellbook_trigger = {
     wc_spellbook_access_trigger = yes
-    var:real_caster ?= { can_cast_selected_spell_trigger = yes }
+    var:real_caster ?= { wc_manual_spell_still_ready_trigger = yes }
 }
 
 is_any_spell_castable_trigger = {
