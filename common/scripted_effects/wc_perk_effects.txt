@@ -3,30 +3,23 @@
 wc_offer_scheme_reflection_effect = {
     if = {
         limit = {
-            exists = scheme_owner
+            scheme_owner ?= { is_alive = yes }
             exists = scope:target
+            NOT = { scheme_owner = scope:target }
             scope:target = {
                 is_alive = yes
                 has_perk = order_magic_tree_2_perk_5
                 has_variable = scheme_reflect_count
                 var:scheme_reflect_count > 0
-                NAND = {
-                    has_variable = reflect_interaction
-                    exists = var:current_scheme
-                }
-                NOT = { exists = var:true_target }
+                NOT = { exists = var:current_scheme }
             }
         }
         save_scope_as = scheme
         scheme_owner = { save_scope_as = owner }
         scope:target = {
+            remove_variable = true_target
             set_variable = reflect_interaction
             set_variable = { name = current_scheme value = scope:scheme }
-            if = {
-                limit = { scope:scheme = { scheme_type = claim_throne } }
-                set_variable = landed_only
-            }
-            else = { remove_variable = landed_only }
             if = {
                 limit = { is_ai = no }
                 open_interaction_window = {
@@ -40,56 +33,92 @@ wc_offer_scheme_reflection_effect = {
     }
 }
 
-# Character scope. Leave a newer request alone if the same target has already moved on.
+# Retain the scheme identity until its queued handler consumes this answer.
+wc_answer_reflection_effect = {
+    set_variable = { name = true_target value = $CHOICE$ }
+    remove_variable = reflect_interaction
+    if = {
+        limit = { scope:reveal_scheme ?= yes }
+        var:current_scheme ?= { expose_scheme = yes }
+    }
+}
+
+# Owner scope. A stale handler must never take another scheme's answer.
 wc_check_scheme_reflection_effect = {
     save_temporary_scope_value_as = { name = wc_reflection_ready value = no }
     if = {
         limit = {
-            exists = scope:target
-            scope:target = { is_alive = yes }
-        }
-        if = {
-            limit = {
-                exists = scope:owner
-                scope:owner = { is_alive = yes }
-                exists = scope:scheme
-                scope:scheme = {
-                    scheme_owner = scope:owner
-                    scheme_target_character = scope:target
-                }
+            scope:target ?= { is_alive = yes }
+            OR = {
+                NOT = { exists = scope:target.var:current_scheme }
+                AND = { exists = scope:scheme scope:target.var:current_scheme ?= scope:scheme }
             }
+        }
+        scope:target = {
             if = {
-                limit = { scope:target = { NOT = { has_variable = reflect_interaction } } }
-                # A character chosen for redirection may have died while the answer was queued.
+                limit = {
+                    scope:owner ?= { is_alive = yes }
+                    this != scope:owner
+                    exists = scope:scheme
+                    var:current_scheme ?= scope:scheme
+                    scope:scheme = {
+                        scheme_owner ?= scope:owner
+                        scheme_target_character ?= scope:target
+                    }
+                    has_variable = scheme_reflect_count
+                    var:scheme_reflect_count > 0
+                }
                 if = {
+                    # Do not keep polling an AI whose only candidate was the instigator.
                     limit = {
-                        scope:scheme = { NOT = { scheme_type = steal_back_artifact } }
-                        exists = scope:target.var:true_target
-                        scope:target.var:true_target = { is_alive = no }
+                        has_variable = reflect_interaction
+                        trigger_if = {
+                            limit = { is_ai = yes }
+                            trigger_if = {
+                                limit = { scope:scheme = { scheme_type = steal_back_artifact } }
+                                any_character_artifact = { count > 0 }
+                            }
+                            trigger_else = {
+                                OR = {
+                                    any_courtier = { wc_reflection_candidate_trigger = { SCHEME = scope:scheme } }
+                                    any_vassal = { wc_reflection_candidate_trigger = { SCHEME = scope:scheme } }
+                                }
+                            }
+                        }
+                        trigger_else = { always = yes }
                     }
-                    scope:target = { remove_variable = true_target }
+                    scope:owner = { trigger_event = { on_action = $ACTION$ days = 1 } }
                 }
-                else = { save_temporary_scope_value_as = { name = wc_reflection_ready value = yes } }
-            }
-            else_if = {
-                limit = { scope:target.var:current_scheme ?= scope:scheme }
-                scope:owner = { trigger_event = { on_action = $ACTION$ days = 1 } }
-            }
-        }
-        else_if = {
-            limit = {
-                OR = {
-                    NOT = { exists = scope:target.var:current_scheme }
-                    AND = {
-                        exists = scope:scheme
-                        scope:target.var:current_scheme ?= scope:scheme
+                else = {
+                    # Never fall back to the original target when the choice is lost.
+                    if = {
+                        limit = {
+                            exists = var:true_target
+                            trigger_if = {
+                                limit = { scope:scheme = { scheme_type = steal_back_artifact } }
+                                var:true_target.artifact_owner ?= this
+                            }
+                            trigger_else = {
+                                var:true_target = { wc_reflection_candidate_trigger = { SCHEME = scope:scheme } }
+                            }
+                        }
+                        if = {
+                            limit = { scope:scheme = { scheme_type = steal_back_artifact } }
+                            var:true_target = { save_scope_as = artifact }
+                        }
+                        else = { var:true_target = { save_scope_as = target } }
+                        change_variable = { name = scheme_reflect_count subtract = 1 }
+                        trigger_event = { on_action = on_scheme_reflect_regeneration years = 10 }
+                        save_temporary_scope_value_as = { name = wc_reflection_ready value = yes }
                     }
+                    remove_variable = current_scheme
+                    remove_variable = reflect_interaction
+                    remove_variable = true_target
                 }
             }
-            scope:target = {
+            else = {
                 remove_variable = current_scheme
                 remove_variable = reflect_interaction
-                remove_variable = landed_only
                 remove_variable = true_target
             }
         }
