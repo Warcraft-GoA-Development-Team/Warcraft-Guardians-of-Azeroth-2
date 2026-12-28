@@ -27,34 +27,112 @@ wc_refresh_spellcaster_effect = {
     else = { wc_register_spellcaster_effect = yes }
 }
 
-wc_learn_spell_effect = {
+# Only base spells count. An absent school means zero, even for an empty book.
+wc_clear_repertoire_effect = {
+    remove_variable = wc_known_order_spell_count
+    remove_variable = wc_known_disorder_spell_count
+    remove_variable = wc_known_light_spell_count
+    remove_variable = wc_known_shadow_spell_count
+    remove_variable = wc_known_life_spell_count
+    remove_variable = wc_known_death_spell_count
+    remove_variable = wc_known_elemental_fire_spell_count
+    remove_variable = wc_known_elemental_water_spell_count
+    remove_variable = wc_known_elemental_earth_spell_count
+}
+
+# The dispatcher's rank argument denotes base membership (1 present, 0 removed).
+# Never read or change the rank currently selected in the book.
+wc_update_repertoire_entry_effect = {
+    if = {
+        limit = { NOT = { flag:$SPELL$ = flag:volcano } }
+        if = {
+            limit = { $RANK$ = 1 }
+            if = {
+                limit = { has_variable = wc_known_$TYPE$_spell_count }
+                change_variable = { name = wc_known_$TYPE$_spell_count add = 1 }
+            }
+            else = { set_variable = { name = wc_known_$TYPE$_spell_count value = 1 } }
+        }
+        else_if = {
+            limit = { has_variable = wc_known_$TYPE$_spell_count var:wc_known_$TYPE$_spell_count > 1 }
+            change_variable = { name = wc_known_$TYPE$_spell_count add = -1 }
+        }
+        else_if = {
+            limit = { has_variable = wc_known_$TYPE$_spell_count var:wc_known_$TYPE$_spell_count = 1 }
+            remove_variable = wc_known_$TYPE$_spell_count
+        }
+        else = {
+            # Recount after returning from the dispatcher, with the removed spell already gone.
+            save_temporary_scope_as = wc_repertoire_needs_rebuild
+        }
+    }
+}
+
+wc_update_repertoire_entry_effect_elemental = {
+    wc_update_repertoire_entry_effect = { SPELL = $SPELL$ TYPE = $TYPE$ RANK = $RANK$ }
+}
+
+# Used only for bulk grants, initial books and recovery from an inconsistent removal.
+wc_rebuild_repertoire_effect = {
+    wc_clear_repertoire_effect = yes
+    save_temporary_scope_as = wc_repertoire_owner
+    set_local_variable = { name = wc_book_unique_total value = 0 }
+    every_in_list = {
+        variable = known_spells
+        if = {
+            limit = { NOT = { is_in_list = wc_repertoire_seen } }
+            add_to_temporary_list = wc_repertoire_seen
+            save_temporary_scope_as = wc_repertoire_spell
+            scope:wc_repertoire_owner = {
+                change_local_variable = { name = wc_book_unique_total add = 1 }
+                wc_dispatch_spell_effect = { SPELL = scope:wc_repertoire_spell EFFECT = wc_update_repertoire_entry_effect RANK = 1 }
+            }
+        }
+    }
+    if = {
+        limit = {
+            wc_ai_tracing_trigger = yes
+            always = $VERIFY_TOTAL$
+            NOT = { var:known_spells_count ?= local_var:wc_book_unique_total }
+        }
+        debug_log = "WCAI known_spells_count differs from the unique spellbook size"
+        debug_log_scopes = yes
+    }
+    set_variable = { name = known_spells_count value = local_var:wc_book_unique_total }
+    every_in_list = { list = wc_repertoire_seen remove_from_list = wc_repertoire_seen }
+    clear_saved_scope = wc_repertoire_spell
+    clear_saved_scope = wc_repertoire_owner
+}
+
+wc_insert_known_spell_effect = {
+    add_to_variable_list = {
+        name = known_spells
+        target = flag:$SPELL$
+    }
     if = {
         limit = {
             NOT = {
-                is_known_spell_trigger = {
-                    SPELL = flag:$SPELL$
-                }
+                has_variable = known_spells_count
             }
         }
-        add_to_variable_list = {
-            name = known_spells
-            target = flag:$SPELL$
-        }
-        if = {
-            limit = {
-                NOT = {
-                    has_variable = known_spells_count
-                }
-            }
-            set_variable = {
-                name = known_spells_count
-                value = 0
-            }
-        }
-        change_variable = {
+        set_variable = {
             name = known_spells_count
-            add = 1
+            value = 0
         }
+    }
+    change_variable = {
+        name = known_spells_count
+        add = 1
+    }
+}
+
+wc_learn_spell_effect = {
+    if = {
+        limit = { NOT = { is_known_spell_trigger = { SPELL = flag:$SPELL$ } } }
+        wc_insert_known_spell_effect = { SPELL = $SPELL$ }
+        save_temporary_scope_value_as = { name = wc_repertoire_spell value = flag:$SPELL$ }
+        wc_dispatch_spell_effect = { SPELL = scope:wc_repertoire_spell EFFECT = wc_update_repertoire_entry_effect RANK = 1 }
+        clear_saved_scope = wc_repertoire_spell
         wc_start_mana_regeneration_loop_effect = yes
     }
     wc_refresh_spellcaster_effect = yes
@@ -79,9 +157,20 @@ wc_remove_known_spell_effect = {
             name = known_rank_3_spells
             target = $SPELL$
         }
-        change_variable = {
-            name = known_spells_count
-            add = -1
+        clear_saved_scope = wc_repertoire_needs_rebuild
+        wc_dispatch_spell_effect = { SPELL = $SPELL$ EFFECT = wc_update_repertoire_entry_effect RANK = 0 }
+        if = {
+            limit = {
+                NOT = { exists = scope:wc_repertoire_needs_rebuild }
+                has_variable = known_spells_count
+                var:known_spells_count > 0
+            }
+            change_variable = { name = known_spells_count add = -1 }
+        }
+        else = {
+            if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCAI repairing inconsistent spellbook after removal" }
+            clear_saved_scope = wc_repertoire_needs_rebuild
+            wc_rebuild_repertoire_effect = { VERIFY_TOTAL = no }
         }
     }
 }
@@ -163,12 +252,16 @@ wc_remove_school_from_book_effect = {
 
 # Just like learn spell effect, but doing it via execute_scoped_spell_effect
 wc_learn_spell_effect_external = {
-    wc_learn_spell_effect = {
-        SPELL = $SPELL$
+    # Spell Hack already has the school. Do not enter the spell dispatcher recursively.
+    if = {
+        limit = { NOT = { is_known_spell_trigger = { SPELL = flag:$SPELL$ } } }
+        wc_insert_known_spell_effect = { SPELL = $SPELL$ }
+        wc_update_repertoire_entry_effect = { SPELL = $SPELL$ TYPE = $TYPE$ RANK = 1 }
+        wc_start_mana_regeneration_loop_effect = yes
     }
+    wc_refresh_spellcaster_effect = yes
     if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_special_effect = { SPELL = $SPELL$ } }
     if = { limit = { $RANK$ = 2 } } # error suppression
-    if = { limit = { flag:$TYPE$ = flag:poop } } # error suppression
 }
 
 # Like the above, but for elemental spells
@@ -6207,180 +6300,44 @@ get_caster_effect = {
     }
 }
 
+wc_grant_school_book_effect = {
+    every_in_global_list = {
+        variable = $LIST$
+        save_temporary_scope_as = wc_granted_spell
+        scope:wc_book_owner = {
+            if = {
+                limit = { NOT = { is_known_spell_trigger = { SPELL = scope:wc_granted_spell } } }
+                add_to_variable_list = { name = known_spells target = scope:wc_granted_spell }
+            }
+            if = {
+                limit = { NOT = { is_target_in_variable_list = { name = known_rank_2_spells target = scope:wc_granted_spell } } }
+                add_to_variable_list = { name = known_rank_2_spells target = scope:wc_granted_spell }
+            }
+            if = {
+                limit = { NOT = { is_target_in_variable_list = { name = known_rank_3_spells target = scope:wc_granted_spell } } }
+                add_to_variable_list = { name = known_rank_3_spells target = scope:wc_granted_spell }
+            }
+        }
+    }
+}
+
 learn_all_spells_effect = {
     save_temporary_scope_as = wc_book_owner
-    every_in_global_list = {
-        variable = Order_spells
-        save_scope_as = cur_spell
-        scope:wc_book_owner = {
-            add_to_variable_list = {
-                name = known_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_2_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_3_spells
-                target = scope:cur_spell
-            }
-        }
+    wc_grant_school_book_effect = { LIST = Order_spells }
+    wc_grant_school_book_effect = { LIST = disorder_spells }
+    wc_grant_school_book_effect = { LIST = light_spells }
+    wc_grant_school_book_effect = { LIST = shadow_spells }
+    wc_grant_school_book_effect = { LIST = life_spells }
+    wc_grant_school_book_effect = { LIST = death_spells }
+    wc_grant_school_book_effect = { LIST = elemental_fire_spells }
+    wc_grant_school_book_effect = { LIST = elemental_water_spells }
+    wc_grant_school_book_effect = { LIST = elemental_earth_spells }
+    if = {
+        limit = { has_global_variable_list = elemental_air_spells }
+        wc_grant_school_book_effect = { LIST = elemental_air_spells }
     }
-    every_in_global_list = {
-        variable = disorder_spells
-        save_scope_as = cur_spell
-        scope:wc_book_owner = {
-            add_to_variable_list = {
-                name = known_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_2_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_3_spells
-                target = scope:cur_spell
-            }
-        }
-    }
-    every_in_global_list = {
-        variable = light_spells
-        save_scope_as = cur_spell
-        scope:wc_book_owner = {
-            add_to_variable_list = {
-                name = known_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_2_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_3_spells
-                target = scope:cur_spell
-            }
-        }
-    }
-    every_in_global_list = {
-        variable = shadow_spells
-        save_scope_as = cur_spell
-        scope:wc_book_owner = {
-            add_to_variable_list = {
-                name = known_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_2_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_3_spells
-                target = scope:cur_spell
-            }
-        }
-    }
-    every_in_global_list = {
-        variable = life_spells
-        save_scope_as = cur_spell
-        scope:wc_book_owner = {
-            add_to_variable_list = {
-                name = known_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_2_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_3_spells
-                target = scope:cur_spell
-            }
-        }
-    }
-    every_in_global_list = {
-        variable = death_spells
-        save_scope_as = cur_spell
-        scope:wc_book_owner = {
-            add_to_variable_list = {
-                name = known_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_2_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_3_spells
-                target = scope:cur_spell
-            }
-        }
-    }
-    every_in_global_list = {
-        variable = elemental_fire_spells
-        save_scope_as = cur_spell
-        scope:wc_book_owner = {
-            add_to_variable_list = {
-                name = known_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_2_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_3_spells
-                target = scope:cur_spell
-            }
-        }
-    }
-    every_in_global_list = {
-        variable = elemental_water_spells
-        save_scope_as = cur_spell
-        scope:wc_book_owner = {
-            add_to_variable_list = {
-                name = known_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_2_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_3_spells
-                target = scope:cur_spell
-            }
-        }
-    }
-    every_in_global_list = {
-        variable = elemental_earth_spells
-        save_scope_as = cur_spell
-        scope:wc_book_owner = {
-            add_to_variable_list = {
-               name = known_spells
-               target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_2_spells
-                target = scope:cur_spell
-            }
-            add_to_variable_list = {
-                name = known_rank_3_spells
-                target = scope:cur_spell
-            }
-        }
-    }
-    # every_in_global_list = {
-    #     variable = elemental_air_spells
-    #     save_scope_as = cur_spell
-    #     root = {
-    #         add_to_variable_list = {
-    #            name = known_spells
-    #            target = scope:cur_spell
-    #        }
-    #     }
-    # }
+    clear_saved_scope = wc_granted_spell
+    wc_rebuild_repertoire_effect = { VERIFY_TOTAL = no }
     wc_refresh_spellcaster_effect = yes
     if = {
         limit = { any_in_list = { variable = known_spells always = yes } }
