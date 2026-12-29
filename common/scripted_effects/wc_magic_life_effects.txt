@@ -19,98 +19,55 @@
 
 
 cast_natures_cure_effect = {
-    get_recipient_effect = { SPELL = natures_cure }
+    wc_get_healing_cast_effect = { SPELL = natures_cure }
 
-    if = {
-        limit = {
-            exists = scope:this_recipient
-        }
-        # Look at ranks first
+    scope:this_recipient ?= {
         if = {
-            limit = {
-                OR = { # current_spell_rank is for tooltips
-                    AND = {
-                        exists = var:natures_cure_rank
-                        var:natures_cure_rank = 3
-                    }
-                    AND = {
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 3
-                    }
+            limit = { scope:wc_healing_rank = 3 }
+            if = {
+                limit = {
+                    target_has_magic_illness_trigger = yes
                 }
+                remove_magic_illness_effect =  yes
             }
-            scope:this_recipient = {
-                if = {
-                    limit = {
-                        target_has_magic_illness_trigger = yes
-                    }
-                    remove_magic_illness_effect =  yes
+            else_if = {
+                limit = {
+                    target_has_curse_trigger = yes
                 }
-                else_if = {
-                    limit = {
-                        target_has_curse_trigger = yes
-                    }
-                    remove_curse_effect = yes
-                }
-                else = {
-                    custom_tooltip = wc_dispel_no_effect_tooltip
-                }
+                remove_curse_effect = yes
+            }
+            else = {
+                custom_tooltip = wc_dispel_no_effect_tooltip
             }
         }
         else_if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:natures_cure_rank
-                        var:natures_cure_rank = 2
-                    }
-                    AND = {
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 2
-                    }
+            limit = { scope:wc_healing_rank = 2 }
+            if = {
+                limit = {
+                    target_has_major_illness_trigger = yes
                 }
+                remove_major_illness_effect = yes
             }
-            scope:this_recipient = {
-                if = {
-                    limit = {
-                        target_has_major_illness_trigger = yes
-                    }
-                    remove_major_illness_effect = yes
-                }
-                else = {
-                    custom_tooltip = wc_dispel_no_effect_tooltip
-                }
+            else = {
+                custom_tooltip = wc_dispel_no_effect_tooltip
             }
         }
         else_if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:natures_cure_rank
-                        var:natures_cure_rank = 1
-                    }
-                    AND = {
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 1
-                    }
+            limit = { scope:wc_healing_rank = 1 }
+            if = {
+                limit = {
+                    target_has_illness_trigger = yes
                 }
+                remove_illness_effect =  yes
             }
-            scope:this_recipient = {
-                if = {
-                    limit = {
-                        target_has_illness_trigger = yes
-                    }
-                    remove_illness_effect =  yes
+            else_if = {
+                limit = {
+                    target_has_poison_trigger = yes
                 }
-                else_if = {
-                    limit = {
-                        target_has_poison_trigger = yes
-                    }
-                    remove_poison_effect = yes
-                }
-                else = {
-                    custom_tooltip = wc_dispel_no_effect_tooltip
-                }
+                remove_poison_effect = yes
+            }
+            else = {
+                custom_tooltip = wc_dispel_no_effect_tooltip
             }
         }
     }
@@ -130,36 +87,10 @@ cast_hotw_effect = {
             modifier = wc_hotw_modifier
             days = wc_current_spell_duration
         }
-        set_variable = {
-            name = spell_removed
-            value = 0
-        }
         custom_tooltip = {
             text = wc_spell_hotw_tt
-            every_in_list = {
-                variable = spells_cd
-                save_scope_as = cd_spell
-                
-                if = {
-                    limit = {
-                        scope:this_recipient = {
-                            var:spell_removed < 5
-                            NOT = {
-                                spell_is_ritual_trigger = { SPELL = scope:cd_spell }
-                            }
-                        }
-                    }
-                    scope:this_recipient = {
-                        change_variable = {
-                            name = spell_removed
-                            add = 1
-                        }
-                        execute_scoped_spell_effect = { SPELL = scope:cd_spell EFFECT = remove_spell_cooldown_effect }
-                    }
-                }
-            }
+            wc_reset_spell_group_effect = { GROUP = all MAXIMUM = 5 }
         }
-        remove_variable = spell_removed
     }
 
 }
@@ -214,13 +145,12 @@ cast_regrowth_effect = {
         get_recipient_effect = { SPELL = regrowth }
     
         scope:this_recipient ?= {
-            add_character_modifier = {
-                modifier = wc_regrowth_modifier
-            }
+            wc_apply_channel_modifier_effect = { SPELL = regrowth MODIFIER = wc_regrowth_modifier }
             
             if = {
                 limit = {
-                    is_landless_adventurer = yes 
+                    OR = { exists = scope:wc_preview_caster scope:wc_installed_channel ?= flag:regrowth }
+                    is_landless_adventurer = yes
                     scope:real_caster = { has_perk = life_magic_tree_2_perk_9 }
                 }
                 domicile ?= { change_provisions = minor_provisions_gain }
@@ -228,8 +158,8 @@ cast_regrowth_effect = {
         }
     }
     else = {
-        var:regrowth_recipient = {
-            remove_character_modifier = wc_regrowth_modifier
+        var:regrowth_recipient ?= {
+            if = { limit = { is_alive = yes } remove_character_modifier = wc_regrowth_modifier }
         }
     }
 }
@@ -242,12 +172,52 @@ cast_invigorate_effect = {
     }
 }
 
+# A courtier keeps a nature effect while either source still applies.
+wc_check_nature_modifier_effect = {
+    if = {
+        limit = {
+            is_alive = yes
+            has_character_modifier = wc_$SPELL$_modifier
+            # The caster's personal Dreamwalk expires with the ritual.
+            NAND = {
+                flag:$SPELL$ = flag:dreamwalk
+                has_character_flag = wc_personal_dreamwalk
+            }
+        }
+        if = {
+            limit = {
+                OR = {
+                    location.county ?= { has_county_modifier = wc_$SPELL$_county_modifier }
+                    liege ?= {
+                        is_landless_adventurer = yes
+                        has_character_modifier = wc_$SPELL$_modifier
+                    }
+                    # A moving character may not have a personal county yet.
+                    AND = {
+                        flag:$SPELL$ = flag:dreamwalk
+                        OR = {
+                            commanding_army.location.county ?= { has_county_modifier = wc_dreamwalk_county_modifier }
+                            knight_army.location.county ?= { has_county_modifier = wc_dreamwalk_county_modifier }
+                            current_travel_plan.current_location.county ?= { has_county_modifier = wc_dreamwalk_county_modifier }
+                        }
+                    }
+                }
+            }
+            trigger_event = { on_action = wc_$SPELL$_removal_pulse months = 1 }
+        }
+        else = { remove_character_modifier = wc_$SPELL$_modifier }
+    }
+}
+
 cast_dreamwalk_effect = {
     save_temporary_scope_value_as = {
         name = duration
         value = wc_spell_dreamwalk_duration_days_value
     }
     
+    # Replace an inherited bonus with the caster's own timed bonus.
+    remove_modifier_if_present = { TYPE = character MODIFIER = wc_dreamwalk_modifier }
+    add_character_flag = { flag = wc_personal_dreamwalk days = wc_current_spell_duration }
     add_character_modifier = {
         modifier = wc_dreamwalk_modifier
         days = wc_current_spell_duration
@@ -267,7 +237,7 @@ cast_dreamwalk_effect = {
                     }
                     set_variable = {
                         name = dreamwalk_caster
-                        value = root
+                        value = scope:real_caster
                         days = wc_current_spell_duration
                     }
                 }
@@ -282,7 +252,7 @@ cast_dreamwalk_effect = {
                                     has_character_modifier = wc_dreamwalk_modifier
                                 }
                             }
-                            apply_character_dreamwalk_effect = yes
+                            apply_character_dreamwalk_effect = { CASTER = scope:real_caster }
                         }
                     }
                 }
@@ -300,7 +270,7 @@ cast_dreamwalk_effect = {
                     has_character_modifier = wc_dreamwalk_modifier
                 }
             }
-            apply_character_dreamwalk_effect = yes
+            apply_character_dreamwalk_effect = { CASTER = scope:real_caster }
         }
     }
 }
@@ -314,9 +284,9 @@ apply_character_dreamwalk_effect = {
         }
         if = {
             limit = {
-                location.county = { has_variable = dreamwalk_caster }
+                $CASTER$ ?= { is_alive = yes }
             }
-            location.county.var:dreamwalk_caster = { save_scope_as = county_spell_caster }
+            $CASTER$ = { save_scope_as = county_spell_caster }
             send_interface_toast = {
                 title = wc_dreamwalk_title
                 type = event_toast_effect_good
@@ -344,6 +314,146 @@ apply_character_dreamwalk_effect = {
     }
 }
 
+# AI calls this in the original spell scope. Players provide the form via the interaction.
+wc_cast_druid_forms_effect = {
+    if = {
+        limit = { wc_automated_spell_trigger = yes }
+        clear_saved_scope = wc_ai_druid_form
+        wc_ai_choose_druid_form_effect = yes
+    }
+    wc_spell_upfront_payment_effect = { SPELL = druid_forms COST = 10 }
+    execute_scoped_spell_effect = {
+        EFFECT = spell_cast_effect
+        SPELL = var:current_spell_name
+    }
+    # The trait is applied now. Only this selection may start the later channel.
+    remove_variable = wc_pending_druid_form
+    if = {
+        limit = { wc_automated_spell_trigger = yes }
+        if = {
+            limit = { exists = scope:wc_ai_druid_form }
+            set_variable = { name = wc_pending_druid_form value = scope:wc_ai_druid_form }
+        }
+    }
+    else = {
+        switch = {
+            trigger = yes
+            scope:bear_form = { set_variable = { name = wc_pending_druid_form value = flag:bear } }
+            scope:cat_form = { set_variable = { name = wc_pending_druid_form value = flag:cat } }
+            scope:stag_form = { set_variable = { name = wc_pending_druid_form value = flag:stag } }
+            scope:moonkin_form = { set_variable = { name = wc_pending_druid_form value = flag:moonkin } }
+            scope:treant_form = { set_variable = { name = wc_pending_druid_form value = flag:treant } }
+        }
+    }
+    if = {
+        limit = { exists = var:wc_pending_druid_form }
+        wc_set_druid_form_effect = { FORM = var:wc_pending_druid_form }
+    }
+}
+
+# Called on the druid before paying for the spell. Only count an employer's
+# wars when the druid is actually serving in that employer's army.
+wc_ai_choose_druid_form_effect = {
+    if = {
+        limit = {
+            is_courtier = yes
+            exists = employer
+            OR = {
+                AND = { exists = commanding_army commanding_army.army_owner = employer }
+                AND = { exists = knight_army knight_army.army_owner = employer }
+            }
+        }
+        employer = { save_temporary_scope_as = wc_druid_war_participant }
+    }
+    else = { save_temporary_scope_as = wc_druid_war_participant }
+
+    random_list = {
+        10 = {
+            trigger = { NOT = { has_trait = bear_form } }
+            modifier = { add = 30 scope:wc_druid_war_participant = { is_at_war = yes } }
+            modifier = {
+                add = 100
+                scope:wc_druid_war_participant = {
+                    any_character_war = { is_defender = prev }
+                }
+            }
+            modifier = {
+                add = 100
+                scope:wc_druid_war_participant = {
+                    any_character_war = {
+                        OR = {
+                            AND = { is_attacker = prev attacker_war_score < 0 }
+                            AND = { is_defender = prev defender_war_score < 0 }
+                        }
+                    }
+                }
+            }
+            modifier = { add = 75 is_commanding_army = yes }
+            modifier = { add = 50 is_knight = yes }
+            modifier = {
+                add = 50
+                is_commanding_army = yes
+                commanding_army.location = { OR = { terrain = forest terrain = taiga } }
+            }
+            save_temporary_scope_value_as = { name = wc_ai_druid_form value = flag:bear }
+        }
+        10 = {
+            trigger = { NOT = { has_trait = cat_form } }
+            modifier = { add = 30 scope:wc_druid_war_participant = { is_at_war = yes } }
+            modifier = { add = 75 is_commanding_army = yes }
+            modifier = { add = 100 is_knight = yes }
+            modifier = {
+                add = 150
+                OR = {
+                    AND = { exists = commanding_army commanding_army = { is_army_in_raid = yes } }
+                    AND = { exists = knight_army knight_army = { is_army_in_raid = yes } }
+                }
+            }
+            modifier = {
+                add = 50
+                is_commanding_army = yes
+                commanding_army.location = { OR = { terrain = forest terrain = taiga } }
+            }
+            modifier = { add = 25 has_focus_life_magic_trigger = yes }
+            save_temporary_scope_value_as = { name = wc_ai_druid_form value = flag:cat }
+        }
+        10 = {
+            trigger = { NOT = { has_trait = stag_form } }
+            modifier = { add = 250 is_travelling = yes }
+            modifier = { add = 75 is_landless_adventurer = yes }
+            save_temporary_scope_value_as = { name = wc_ai_druid_form value = flag:stag }
+        }
+        35 = {
+            trigger = { NOT = { has_trait = moonkin_form } }
+            modifier = {
+                add = 100
+                var:wc_current_mana_variable < { value = wc_max_mana_value multiply = 0.5 }
+            }
+            modifier = { add = 50 wc_mp_value >= 15 }
+            modifier = { add = 75 has_court_position = court_caster_court_position }
+            modifier = { add = 25 has_council_position = councillor_court_chaplain }
+            modifier = { add = 25 has_focus_life_magic_trigger = yes }
+            save_temporary_scope_value_as = { name = wc_ai_druid_form value = flag:moonkin }
+        }
+        35 = {
+            trigger = { NOT = { has_trait = treant_form } }
+            modifier = { add = 25 has_court_position = court_caster_court_position }
+            modifier = { add = 75 has_council_position = councillor_court_chaplain }
+            modifier = {
+                add = 100
+                OR = {
+                    has_any_illness = yes
+                    has_trait = wounded_1
+                    has_wounds_trigger = yes
+                }
+            }
+            modifier = { add = 150 health < fine_health }
+            modifier = { add = 25 has_focus_life_magic_trigger = yes }
+            save_temporary_scope_value_as = { name = wc_ai_druid_form value = flag:treant }
+        }
+    }
+}
+
 cast_druid_forms_effect = {
     if = {
         limit = {
@@ -353,15 +463,34 @@ cast_druid_forms_effect = {
     }
     else = {
         custom_tooltip = cast_druid_forms_effect_tooltip
+        if = {
+            limit = {
+                NOT = { exists = scope:wc_preview_caster }
+                var:casted_spell ?= flag:druid_forms
+                wc_pending_druid_form_active_trigger = yes
+            }
+            save_temporary_scope_value_as = { name = wc_installed_channel value = flag:druid_forms }
+        }
     }
 }
 
 change_druid_form_effect = {
-    wc_change_mana_by_value_effect = {
-		CHANGE = subtract
-		VALUE = 10
-	}
-    remove_druid_forms_effect = yes 
+    if = {
+        limit = {
+            already_channeling_spell_trigger = { SPELL = flag:druid_forms }
+            var:wc_current_mana_variable >= 10
+        }
+        wc_change_mana_by_value_effect = { CHANGE = subtract VALUE = 10 }
+        # The payment can end the channel if it empties the mana pool.
+        if = {
+            limit = { already_channeling_spell_trigger = { SPELL = flag:druid_forms } }
+            remove_druid_forms_effect = yes
+            wc_set_druid_form_effect = { FORM = $FORM$ }
+        }
+    }
+}
+
+wc_set_druid_form_effect = {
     switch = {
         trigger = $FORM$
         flag:bear = {
@@ -382,55 +511,49 @@ change_druid_form_effect = {
     }
 }
 
+# Keep a replacement form. Preparations in older saves had no saved choice.
+wc_remove_pending_druid_form_effect = {
+    if = {
+        limit = {
+            OR = {
+                NOT = { has_variable = wc_pending_druid_form }
+                wc_pending_druid_form_active_trigger = yes
+            }
+        }
+        remove_druid_forms_effect = yes
+    }
+}
+
 remove_druid_forms_effect = {
     if = {
-        limit = {
-            has_trait = bear_form
-        }
+        limit = { has_trait = bear_form }
         remove_trait = bear_form
         if = {
-            limit = {
-                has_character_modifier = wc_ironbark_modifier 
-            }
-            cancel_channeling_spell_effect = { SPELL = ironbark RANK = 0 TYPE = life } 
+            limit = { already_channeling_spell_trigger = { SPELL = flag:ironbark } }
+            cancel_channeling_spell_effect = { SPELL = ironbark RANK = 0 TYPE = life }
+        }
+        else_if = {
+            limit = { has_character_modifier = wc_ironbark_modifier }
+            remove_character_modifier = wc_ironbark_modifier
         }
     }
-	if = {
-		limit = {
-			has_trait = cat_form
-		}
-		remove_trait = cat_form
-	}
-    if = {
-        limit = {
-            has_trait = stag_form
-        }
-        remove_trait = stag_form
-    }
-	if = {
-		limit = {
-			has_trait = moonkin_form
-		}
-		remove_trait = moonkin_form
-	}
-    if = {
-        limit = {
-            has_trait = treant_form
-        }
-        remove_trait = treant_form
-    }
+    if = { limit = { has_trait = cat_form } remove_trait = cat_form }
+    if = { limit = { has_trait = stag_form } remove_trait = stag_form }
+    if = { limit = { has_trait = moonkin_form } remove_trait = moonkin_form }
+    if = { limit = { has_trait = treant_form } remove_trait = treant_form }
 }
 
 cast_shred_effect = {
     get_recipient_effect = { SPELL = shred }
-
     scope:this_recipient ?= {
-        apply_poison_effect = { POISON = raked }
+        if = {
+            limit = { is_alive = yes }
+            apply_poison_effect = { POISON = raked }
+        }
     }
 }
 
 cast_thrash_effect = {
-    get_recipient_effect = { SPELL = thrash }
     scope:real_caster = {
         save_temporary_scope_value_as = {
             name = duration
@@ -438,29 +561,21 @@ cast_thrash_effect = {
         }
     }
     if = {
-        limit = {
-            scope:real_caster = {
-                OR = {
-                    AND = {
-                        exists = var:thrash_rank
-                        var:thrash_rank <= 2
-                    }
-                    AND = {
-                        exists = var:current_spell_rank
-                        var:current_spell_rank <= 2
-                    }
-                }
-            }
-        }
-        
-        scope:this_recipient ?= {
-            apply_thrash_character_effect = yes
-        }
+        limit = { wc_spell_effect_rank_value = 2 }
+        wc_apply_group_hits_effect = { SPELL = thrash HIT = apply_thrash_character_effect }
     }
     else = {
+        get_recipient_effect = { SPELL = thrash }
         scope:this_recipient ?= {
-            army_commander = { apply_thrash_character_effect ?= yes }
-            deplete_army_by_percentage = scope:real_caster.thrash_decrease_percent
+            if = {
+                limit = { is_character_trigger = yes }
+                apply_thrash_character_effect = yes
+            }
+            else_if = {
+                limit = { is_army_trigger = yes }
+                army_commander ?= { apply_thrash_character_effect = yes }
+                deplete_army_by_percentage = scope:real_caster.thrash_decrease_percent
+            }
         }
     }
 }
@@ -492,15 +607,12 @@ apply_thrash_character_effect = {
 
 cast_ironbark_effect = {
     if = {
-        limit = {
-            NOT = { exists = scope:cancel }
-        }
-        add_character_modifier = {
-            modifier = wc_ironbark_modifier
-        }
-    }
-    else = {
+        limit = { exists = scope:cancel }
         remove_character_modifier = wc_ironbark_modifier
+    }
+    else_if = {
+        limit = { OR = { exists = scope:wc_preview_caster has_trait = bear_form } }
+        wc_apply_channel_modifier_effect = { SPELL = ironbark MODIFIER = wc_ironbark_modifier }
     }
 }
 
@@ -546,38 +658,23 @@ cast_starfire_effect = {
         custom_tooltip = {
             text = wc_starfire_tt
 
-            army_owner = {
-                random_knight = {
-                    limit = {
-                        knight_army = scope:this_recipient
-                        NOT = { has_trait = burned_3 }
-                    }
-                    save_scope_as = knight_1
-                    add_or_increase_magic_injury_effect = { CASTER = scope:real_caster INJURY = burned }
-                }
-                random_knight = {
-                    limit = {
-                        knight_army = scope:this_recipient
-                        NOR = {
-                            this = scope:knight_1
-                            has_trait = burned_3
+            army_owner ?= {
+                while = {
+                    count = 3
+                    random_knight = {
+                        limit = {
+                            is_alive = yes
+                            knight_army ?= scope:this_recipient
+                            NOR = {
+                                has_trait = burned_3
+                                is_in_list = wc_starfire_knights
+                            }
                         }
+                        add_to_temporary_list = wc_starfire_knights
+                        add_or_increase_magic_injury_effect = { CASTER = scope:real_caster INJURY = burned }
                     }
-                    save_scope_as = knight_2
-                    add_or_increase_magic_injury_effect = { CASTER = scope:real_caster INJURY = burned }
                 }
-                random_knight = {
-                    limit = {
-                        knight_army = scope:this_recipient
-                        NOR = {
-                            this = scope:knight_1
-                            this = scope:knight_2
-                            has_trait = burned_3
-                        }
-                    }
-                    save_scope_as = knight_3
-                    add_or_increase_magic_injury_effect = { CASTER = scope:real_caster INJURY = burned }
-                }
+                every_in_list = { list = wc_starfire_knights remove_from_list = wc_starfire_knights }
             }
         }
     }
@@ -590,48 +687,36 @@ cast_invoke_effect = {
     }
     
     if = {
-        limit = {
-            OR = {
-                AND = {
-                    exists = var:invoke_rank
-                    OR = {
-                        var:invoke_rank = 3
-                        var:invoke_rank = 1
-                    }
-                }
-                AND = {
-                    exists = var:current_spell_rank
-                    var:current_spell_name ?= flag:invoke
-                    OR = {
-                        var:current_spell_rank = 3
-                        var:current_spell_rank = 1
-                    }
-                }
+        limit = { var:casted_spell ?= flag:invoke }
+        if = {
+            limit = { var:casted_rank ?= 2 }
+            every_in_list = {
+                variable = invoke_targets_list
+                apply_invoke_county_effect = yes
             }
         }
-        get_recipient_effect = { SPELL = invoke }
-        scope:this_recipient ?= {
-            apply_invoke_county_effect = yes
+        else_if = {
+            limit = { OR = { var:casted_rank ?= 1 var:casted_rank ?= 3 } }
+            var:invoke_recipient ?= { apply_invoke_county_effect = yes }
         }
     }
     else_if = {
         limit = {
-            exists = var:invoke_rank
-            var:invoke_rank <= 2
+            scope:wc_preview_caster ?= this
+            NOT = { has_variable = casted_spell }
+            exists = root.var:spellbook_open
+            var:current_spell_name ?= flag:invoke
         }
-        every_in_list = {
-            variable = invoke_targets_list
-            apply_invoke_county_effect = yes
+        if = {
+            limit = { var:current_spell_rank ?= 2 }
+            every_in_list = {
+                variable = spell_targets_list
+                apply_invoke_county_effect = yes
+            }
         }
-    }
-    else_if = {
-        limit = {
-            exists = var:current_spell_rank
-            var:current_spell_rank <= 2
-        }
-        every_in_list = {
-            variable = spell_targets_list
-            apply_invoke_county_effect = yes
+        else_if = {
+            limit = { OR = { var:current_spell_rank ?= 1 var:current_spell_rank ?= 3 } }
+            var:spell_recipient ?= { apply_invoke_county_effect = yes }
         }
     }
 }
@@ -645,9 +730,9 @@ apply_character_invoke_effect = {
         }
         if = {
             limit = {
-                location.county = { has_variable = invoke_caster }
+                $CASTER$ ?= { is_alive = yes }
             }
-            location.county.var:invoke_caster = { save_scope_as = county_spell_caster }
+            $CASTER$ = { save_scope_as = county_spell_caster }
             send_interface_toast = {
                 title = wc_invoke_title
                 left_icon = scope:county_spell_caster
@@ -691,7 +776,7 @@ apply_invoke_county_effect = {
             }
             set_variable = {
                 name = invoke_caster
-                value = root
+                value = scope:real_caster
                 days = wc_current_spell_duration
             }
         }
@@ -702,7 +787,7 @@ apply_invoke_county_effect = {
             title_province = {
                 hidden_effect = {
                     every_character_in_location = {
-                        apply_character_invoke_effect = yes
+                        apply_character_invoke_effect = { CASTER = scope:real_caster }
                     }
                 }
             }
@@ -733,7 +818,7 @@ cast_force_of_nature_effect = {
                 }
                 set_variable = {
                     name = force_of_nature_caster
-                    value = root
+                    value = scope:real_caster
                     days = wc_current_spell_duration
                 }
             }
@@ -744,7 +829,7 @@ cast_force_of_nature_effect = {
                 title_province = {
                     hidden_effect = {
                         every_character_in_location = {
-                            apply_character_force_of_nature_effect = yes
+                            apply_character_force_of_nature_effect = { CASTER = scope:real_caster }
                         }
                     }
                 }
@@ -762,9 +847,9 @@ apply_character_force_of_nature_effect = {
         }
         if = {
             limit = {
-                location.county = { has_variable = force_of_nature_caster }
+                $CASTER$ ?= { is_alive = yes }
             }
-            location.county.var:force_of_nature_caster = { save_scope_as = county_spell_caster }
+            $CASTER$ = { save_scope_as = county_spell_caster }
             send_interface_toast = {
                 title = wc_force_of_nature_title
                 type = event_toast_effect_good
@@ -794,65 +879,105 @@ apply_character_force_of_nature_effect = {
 
 cast_rewilding_effect = {
     get_recipient_effect = { SPELL = rewilding }
-    save_scope_as = caster
-    scope:this_recipient ?= {
-        add_character_flag  = {
-            flag = rewilding_recently
-            years = 25
+    if = {
+        limit = {
+            exists = scope:this_recipient
+            NOT = { var:should_reflect ?= yes }
+            wc_rewilding_target_trigger = { TARGET = scope:this_recipient }
         }
-        show_as_tooltip = { rewilding_effect_actual = yes }
-    }
-    trigger_event = {
-        id = wc_magic_spell_events.4000
+        # Snapshot both sides before changing any county. The caster determines
+        # strength, the initiator receives the development and personal rewards.
+        save_temporary_scope_value_as = {
+            name = wc_rewilding_rate
+            value = scope:real_caster.wc_spell_rewilding_decrease_percentage_value
+        }
+        set_local_variable = { name = wc_rewilding_supply value = 0 }
+        set_local_variable = { name = wc_rewilding_room value = 0 }
+        scope:this_recipient = {
+            every_sub_realm_county = {
+                limit = {
+                    wc_rewilding_county_loss > 0
+                    wc_rewilding_county_trigger = { SIDE = scope:this_recipient OTHER = scope:initiator }
+                }
+                add_to_temporary_list = wc_rewilding_sources
+                change_local_variable = { name = wc_rewilding_supply add = wc_rewilding_county_loss }
+            }
+        }
+        scope:initiator = {
+            every_sub_realm_county = {
+                limit = {
+                    prosperity_level < max_prosperity_level
+                    wc_rewilding_county_trigger = { SIDE = scope:initiator OTHER = scope:this_recipient }
+                }
+                add_to_temporary_list = wc_rewilding_destinations
+                change_local_variable = { name = wc_rewilding_room add = wc_rewilding_county_room }
+            }
+        }
+        save_scope_value_as = {
+            name = wc_rewilding_amount
+            value = {
+                value = local_var:wc_rewilding_supply
+                max = local_var:wc_rewilding_room
+            }
+        }
+        wc_rewilding_summary_effect = yes
+        if = {
+            limit = { scope:wc_rewilding_amount > 0 }
+            hidden_effect = {
+                wc_rewilding_distribute_effect = {
+                    COUNTIES = wc_rewilding_sources
+                    TOTAL = local_var:wc_rewilding_supply
+                    WEIGHT = wc_rewilding_county_loss
+                    SIGN = -1
+                }
+                wc_rewilding_distribute_effect = {
+                    COUNTIES = wc_rewilding_destinations
+                    TOTAL = local_var:wc_rewilding_room
+                    WEIGHT = wc_rewilding_county_room
+                    SIGN = 1
+                }
+                scope:this_recipient = {
+                    save_scope_as = wc_rewilding_target
+                    add_character_flag = { flag = rewilding_recently years = 25 }
+                }
+                scope:initiator = { trigger_event = { id = wc_magic_spell_events.4000 } }
+                scope:wc_rewilding_target = { trigger_event = { id = wc_magic_spell_events.4001 } }
+            }
+        }
     }
 }
 
-rewilding_effect_actual = {
-    custom_tooltip = {
-        text = wc_rewilding_tt
-        every_held_title = {
-            limit = {
-                tier = tier_county
-            }
-            change_development_level = wc_spell_rewilding_decrease_points
-            scope:caster = {
-                change_variable = {
-                    name = rewilding_count
-                    add = prev.wc_spell_rewilding_decrease_points
+# Split one integer budget proportionally. Recalculate each share from the
+# remaining weight so the last county receives the exact rounding remainder.
+wc_rewilding_distribute_effect = {
+    set_local_variable = { name = wc_rewilding_left value = scope:wc_rewilding_amount }
+    set_local_variable = { name = wc_rewilding_weight_left value = $TOTAL$ }
+    every_in_list = {
+        list = $COUNTIES$
+        if = {
+            limit = { local_var:wc_rewilding_left > 0 local_var:wc_rewilding_weight_left > 0 }
+            save_temporary_scope_value_as = {
+                name = wc_rewilding_share
+                value = {
+                    value = local_var:wc_rewilding_left
+                    multiply = $WEIGHT$
+                    divide = local_var:wc_rewilding_weight_left
+                    round = yes
+                    max = $WEIGHT$
                 }
             }
-        }
-        every_vassal_or_below = {
-            every_held_title = {
-                limit = {
-                    tier = tier_county
-                }
-                change_development_level = wc_spell_rewilding_decrease_points
-                scope:caster = {
-                    change_variable = {
-                        name = rewilding_count
-                        add = prev.wc_spell_rewilding_decrease_points
-                    }
-                }
-            }
-        }
-        scope:caster = {
-            every_held_title = {
-                limit = {
-                    tier = tier_county
-                }
-                change_development_level = wc_spell_rewilding_decrease_points_inverse
-            }
-            every_vassal_or_below = {
-                every_held_title = {
-                    limit = {
-                        tier = tier_county
-                    }
-                    change_development_level = wc_spell_rewilding_decrease_points_inverse
-                }
+            change_local_variable = { name = wc_rewilding_weight_left subtract = $WEIGHT$ }
+            if = {
+                limit = { scope:wc_rewilding_share > 0 }
+                change_local_variable = { name = wc_rewilding_left subtract = scope:wc_rewilding_share }
+                change_prosperity_level = { value = scope:wc_rewilding_share multiply = $SIGN$ }
             }
         }
     }
+}
+
+wc_rewilding_summary_effect = {
+    custom_tooltip = wc_rewilding_tt
     custom_tooltip = wc_rewilding_tt_2
 }
 
@@ -863,19 +988,6 @@ cast_convoke_effect = {
     }
     custom_tooltip = {
         text = wc_convoke_spells_tt
-        every_in_list = {
-            variable = spells_cd
-            save_scope_as = cd_spell
-            if = {
-                limit = {
-                    NOT = {
-                        spell_is_ritual_trigger = { SPELL = scope:cd_spell }
-                    }
-                }
-                scope:real_caster = {
-                    execute_scoped_spell_effect = { SPELL = scope:cd_spell EFFECT = remove_spell_cooldown_effect }
-                }
-            }
-        }
+        wc_reset_spell_group_effect = { GROUP = all MAXIMUM = 0 }
     }
 }

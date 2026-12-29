@@ -21,7 +21,7 @@ init_raise_undead_types_effect = {
     add_to_global_variable_list = { name = raise_dead_types target = flag:ghoul }
     add_to_global_variable_list = { name = raise_dead_types target = flag:abomination }
     add_to_global_variable_list = { name = raise_dead_types target = flag:banshee }
-    add_to_global_variable_list = { name = raise_dead_types target = flag:vampire }
+    remove_list_global_variable = { name = raise_dead_types target = flag:vampire } # Saves from before vampires moved to wc_embrace_vampire_interaction
 }
 
 init_supreme_raise_dead_types_effect = {
@@ -29,32 +29,36 @@ init_supreme_raise_dead_types_effect = {
     add_to_global_variable_list = { name = supreme_raise_dead_types target = flag:lich }
 }
 
-cast_raise_dead_effect = {
+# Called on newly raised characters only. Landless rulers also have their own court.
+wc_join_raiser_court_effect = {
     if = {
-        limit = { exists = var:raise_dead_recipient }
-        var:raise_dead_recipient = {
-            save_temporary_scope_as = first_recipient
-        }
-
-        var:raise_dead_type ?= {
-            save_scope_as = raise_dead_type
+        limit = { root = { is_ruler = yes } }
+        if = {
+            limit = { NOT = { is_courtier_of = root } }
+            root = { add_courtier = prev }
         }
     }
     else_if = {
         limit = {
-            exists = var:current_spell_name
-            var:current_spell_name = flag:raise_dead
-            exists = var:spellbook_open
-            exists = var:spell_recipient
+            root = { is_courtier = yes }
+            root.court_owner ?= { is_ruler = yes }
+            NOT = { is_courtier_of = root.court_owner }
         }
-        var:spell_recipient ?= {
-            save_temporary_scope_as = first_recipient
-        }
-
-        var:current_raise_dead_type ?= {
-            save_scope_as = raise_dead_type
-        }
+        root.court_owner = { add_courtier = prev }
     }
+}
+
+cast_raise_dead_effect = {
+    clear_saved_scope = resurrected_character
+    clear_saved_scope = first_recipient
+    get_recipient_effect = { SPELL = raise_dead }
+    scope:this_recipient ?= { save_temporary_scope_as = first_recipient }
+    clear_saved_scope = raise_dead_type
+    if = {
+        limit = { exists = scope:wc_preview_caster }
+        var:current_raise_dead_type ?= { save_scope_as = raise_dead_type }
+    }
+    else = { var:raise_dead_type ?= { save_scope_as = raise_dead_type } }
 
     if = {
         limit = {
@@ -77,12 +81,11 @@ cast_raise_dead_effect = {
                     flag:abomination = { set_trait_rank = { trait = race rank = 21 } }
                     flag:banshee = { set_trait_rank = { trait = race rank = 87 } }
                     flag:ghoul = { set_trait_rank = { trait = race rank = 88 } }
-                    flag:vampire = { set_trait_rank = { trait = race rank = 89 } }
                 }
 
                 if = {
                     limit = {
-                        root = {
+                        scope:real_caster = {
                             has_perk = death_magic_tree_1_perk_8
                         }
                     }
@@ -92,7 +95,7 @@ cast_raise_dead_effect = {
 
                 if = {
                     limit = {
-                        root = {
+                        scope:real_caster = {
                             has_perk = death_magic_tree_1_perk_6
                         }
                         eternal_suffering_value > 0
@@ -116,7 +119,7 @@ cast_raise_dead_effect = {
                     }
                 }
                 scope:resurrected_character ?= {
-                    root = { add_courtier = prev }
+                    wc_join_raiser_court_effect = yes
                     switch = {
                         trigger = scope:raise_dead_type
 
@@ -124,7 +127,6 @@ cast_raise_dead_effect = {
                         flag:abomination = { set_trait_rank = { trait = race rank = 21 } }
                         flag:banshee = { set_trait_rank = { trait = race rank = 87 } }
                         flag:ghoul = { set_trait_rank = { trait = race rank = 88 } }
-                        flag:vampire = { set_trait_rank = { trait = race rank = 89 } }
                     }
 
                     if = {
@@ -194,10 +196,6 @@ cast_raise_dead_effect = {
                     send_being_undead_notifications_effect = yes
                 }
             }
-
-            root = {
-                remove_variable = raise_dead_type
-            }
         }
     }
 }
@@ -252,7 +250,7 @@ cast_death_coil_effect = {
                         root = {
                             send_interface_toast = {
                                 title = wc_spell_hit
-                                left_icon = scope:first_recipient
+                                left_icon = scope:this_recipient
                                 right_icon = root
                                 custom_tooltip = wc_death_coil_hit_tt
                             }
@@ -269,7 +267,7 @@ cast_death_coil_effect = {
                         root = {
                             send_interface_toast = {
                                 title = wc_spell_dodged
-                                left_icon = scope:first_recipient
+                                left_icon = scope:this_recipient
                                 right_icon = root
                                 custom_tooltip = wc_death_coil_dodge
                             }
@@ -284,58 +282,129 @@ cast_death_coil_effect = {
 cast_death_grip_effect = {
     get_recipient_effect = { SPELL = death_grip }
 
-    scope:this_recipient ?= {
-        root = {
+    if = {
+        limit = {
+            exists = scope:real_caster
+            exists = scope:this_recipient
+            scope:real_caster = { is_in_army = yes exists = location }
+            scope:this_recipient = { wc_death_grip_army_target_trigger = yes }
+        }
+        scope:real_caster = {
             save_temporary_scope_value_as = {
                 name = duration
                 value = wc_spell_death_grip_duration_days_value
             }
+            location = { save_scope_as = caster_location }
         }
-        if = {
-            limit = {
-                root = {
-                    is_in_army = yes
-                }
-            }
-            root.location = {
-                save_scope_as = caster_location
-            }
-
+        scope:this_recipient = {
             custom_tooltip = {
                 text = death_grip_movement_tt
                 if = {
-                    limit = {
-                        NOT = {
-                            location = scope:caster_location
-                        }
-                    }
-
+                    limit = { NOT = { location = scope:caster_location } }
+                    clear_saved_scope = wc_grip_destination
                     location = {
                         ordered_neighboring_province = {
+                            limit = { exists = county } # Excludes sea and impassable provinces, moving an army there crashes the game
                             order_by = {
                                 value = "squared_distance(scope:caster_location)"
                                 multiply = -1
                             }
-                            save_scope_as = target_location
+                            save_scope_as = wc_grip_destination
                         }
                     }
-
-                    set_army_location = scope:target_location
+                    if = {
+                        limit = { exists = scope:wc_grip_destination is_army_in_combat = no }
+                        set_army_location = scope:wc_grip_destination
+                    }
                 }
             }
 
-            army_commander = {
+            army_commander ?= {
                 add_character_modifier = {
                     modifier = wc_death_grip_modifier
                     days = wc_current_spell_duration
                 }
 
-                hidden_effect = {
-                    commanding_army ?= {
-                        remove_commander = yes
-                        assign_commander = prev
-                    }
+                # Check combat after the pull, which can start a battle.
+                wc_refresh_spell_commander_effect = yes
+            }
+        }
+    }
+}
+
+# Give Disease uses the victim's eligibility and traits, but the actual caster's perks and focus.
+wc_ai_choose_disease_effect = {
+    save_temporary_scope_as = wc_disease_caster
+    var:current_secondary_interaction_target = {
+        random_list = {
+            10 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = ill } }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:ill }
+            }
+            20 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = dysentery } }
+                modifier = { add = 25 is_commanding_army = yes }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:dysentery }
+            }
+            25 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = consumption } }
+                modifier = { add = 25 is_ruler = yes }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:consumption }
+            }
+            20 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = great_pox } }
+                modifier = { add = 25 is_courtier = yes has_trait = seducer }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:great_pox }
+            }
+            20 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = leper } }
+                modifier = { add = 50 is_ruler = yes }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:leper }
+            }
+            15 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = lovers_pox } }
+                modifier = { add = 50 has_trait = lustful }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:lovers_pox }
+            }
+            20 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = measles } }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:measles }
+            }
+            25 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = pneumonic } }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:pneumonic }
+            }
+            30 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = smallpox } }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:smallpox }
+            }
+            25 = {
+                trigger = { can_contract_disease_trigger = { DISEASE = typhus } }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:typhus }
+            }
+            50 = {
+                trigger = {
+                    scope:wc_disease_caster = { has_perk = death_magic_tree_1_perk_3 }
+                    can_contract_disease_trigger = { DISEASE = frost_fever }
                 }
+                modifier = { add = 75 scope:wc_disease_caster = { has_focus = death_magic_focus_1 } }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:frost_fever }
+            }
+            50 = {
+                trigger = {
+                    scope:wc_disease_caster = { has_perk = death_magic_tree_3_perk_2 }
+                    can_contract_disease_trigger = { DISEASE = blood_plague }
+                }
+                modifier = { add = 75 scope:wc_disease_caster = { has_focus = death_magic_focus_3 } }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:blood_plague }
+            }
+            50 = {
+                trigger = {
+                    scope:wc_disease_caster = { has_perk = death_magic_tree_2_perk_5 }
+                    can_contract_disease_trigger = { DISEASE = crypt_fever }
+                }
+                modifier = { add = 75 scope:wc_disease_caster = { has_focus = death_magic_focus_2 } }
+                save_temporary_scope_value_as = { name = wc_ai_disease value = flag:crypt_fever }
             }
         }
     }
@@ -391,10 +460,7 @@ cast_give_disease_effect = {
                 flag:void_sickness = { contract_disease_notify_effect  = { DISEASE = void_sickness } }
             }
 
-            add_opinion = {
-                modifier = wc_plagued_me
-                target = scope:real_caster
-            }
+            wc_add_spell_hit_opinion_effect = { MODIFIER = wc_plagued_me CASTER = scope:real_caster }
 
             if = {
                 limit = {
@@ -425,8 +491,7 @@ cast_death_and_decay_effect = {
     get_recipient_effect = { SPELL = death_and_decay }
 
     scope:this_recipient ?= {
-        root = {
-            save_scope_as = caster
+        scope:real_caster = {
             save_temporary_scope_value_as = {
                 name = duration
                 value = wc_spell_death_and_decay_duration_days_value
@@ -441,7 +506,7 @@ cast_death_and_decay_effect = {
 
         set_variable = {
             name = death_and_decay_caster
-            value = root
+            value = scope:real_caster
             days = wc_current_spell_duration
         }
 
@@ -464,9 +529,9 @@ apply_character_death_and_decay_effect = {
         }
         if = {
             limit = {
-                location.county = { has_variable = death_and_decay_caster }
+                $CASTER$ ?= { is_alive = yes }
             }
-            location.county.var:death_and_decay_caster = { save_scope_as = county_spell_caster }
+            $CASTER$ = { save_scope_as = county_spell_caster }
             send_interface_toast = {
                 title = wc_death_and_decay_title
                 type = event_toast_effect_bad
@@ -488,12 +553,7 @@ apply_character_death_and_decay_effect = {
         }
         
 
-        hidden_effect = {
-            commanding_army ?= {
-                remove_commander = yes
-                assign_commander = prev
-            }
-        }
+        wc_refresh_spell_commander_effect = yes
 
         trigger_event = {
             on_action = wc_death_and_decay_removal_pulse
@@ -510,12 +570,7 @@ remove_character_death_and_decay_effect = {
 
         remove_character_modifier = wc_death_and_decay_character_modifier
 
-        hidden_effect = {
-            commanding_army ?= {
-                remove_commander = yes
-                assign_commander = prev
-            }
-        }
+        wc_refresh_spell_commander_effect = yes
     }
 }
 
@@ -549,65 +604,37 @@ cast_improved_body_effect = {
         random_list = {
             33 = {
                 modifier = {
-                    add = death_magic_lifestyle_perks
+                    add = scope:real_caster.death_magic_lifestyle_perks
                     always = yes
                 }
                 if = {
                     limit = {
-                        has_trait = beauty_good
-                        root = {
-                            has_trait_rank = {
-                                trait = beauty_good
-                                character < scope:this_recipient
-                            }
-                        }
+                        wc_improved_body_higher_rank_trigger = { TRAIT = beauty CASTER = scope:real_caster }
                     }
-                    root = {
-                        improve_body_rank_effect = { TRAIT = beauty }
-                    }
+                    scope:real_caster = { improve_body_rank_effect = { TRAIT = beauty } }
                 }
                 else_if = {
                     limit = {
-                        has_trait = intellect_good
-                        root = {
-                            has_trait_rank = {
-                                trait = intellect_good
-                                character < scope:this_recipient
-                            }
-                        }
+                        wc_improved_body_higher_rank_trigger = { TRAIT = intellect CASTER = scope:real_caster }
                     }
-                    root = {
-                        root = {
-                            improve_body_rank_effect = { TRAIT = intellect }
-                        }
-                    }
+                    scope:real_caster = { improve_body_rank_effect = { TRAIT = intellect } }
                 }
                 else_if = {
                     limit = {
-                        has_trait = physique_good
-                        root = {
-                            has_trait_rank = {
-                                trait = physique_good
-                                character < scope:this_recipient
-                            }
-                        }
+                        wc_improved_body_higher_rank_trigger = { TRAIT = physique CASTER = scope:real_caster }
                     }
-                    root = {
-                        root = {
-                            improve_body_rank_effect = { TRAIT = physique }
-                        }
-                    }
+                    scope:real_caster = { improve_body_rank_effect = { TRAIT = physique } }
                 }
                 else = {
                     random_character_trait = {
                         limit = {
-                            improved_body_correct_trait_trigger = { CASTER = root }
+                            improved_body_correct_trait_trigger = { CASTER = scope:real_caster }
                         }
 
-                        root = { add_trait = prev }
+                        scope:real_caster = { add_trait = prev }
                     }
                 }
-                override_death_killer_effect = { death_reason = death_experiment killer = root }
+                override_death_killer_effect = { death_reason = death_experiment killer = scope:real_caster }
             }
             33 = {
                 modifier = {
@@ -621,7 +648,7 @@ cast_improved_body_effect = {
                     add = 33
                     has_trait = wounded_3
                 }
-                override_death_killer_effect = { death_reason = death_experiment killer = root }
+                override_death_killer_effect = { death_reason = death_experiment killer = scope:real_caster }
             }
         }
     }
@@ -646,99 +673,49 @@ improve_body_rank_effect = {
 }
 
 cast_coagulation_effect = {
-    get_recipient_effect = { SPELL = coagulation }
+    wc_get_healing_cast_effect = { SPELL = coagulation }
 
     scope:this_recipient ?= {
-
-        # Look at ranks first
         if = {
-            limit = {
-                OR = { # current_spell_rank is for tooltips
-                    AND = {
-                        exists = var:coagulation_rank
-                        var:coagulation_rank = 3
-                    }
-                    AND = {
-                        NOT = {
-                            exists = var:coagulation_rank
-                        }
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 3
-                    }
+            limit = { scope:wc_healing_rank = 3 }
+            if = {
+                limit = {
+                    target_has_major_injury_trigger = yes
                 }
+                remove_major_injury_effect =  yes
             }
-            scope:this_recipient = {
-                if = {
-                    limit = {
-                        target_has_major_injury_trigger = yes
-                    }
-                    remove_major_injury_effect =  yes
+            else_if = {
+                limit = {
+                    target_has_magic_injury_trigger = yes
                 }
-                else_if = {
-                    limit = {
-                        target_has_magic_injury_trigger = yes
-                    }
-                    remove_magic_injury_effect = { REDUCE_SEVERITY = yes }
-                }
-                else = {
-                    custom_tooltip = wc_dispel_no_effect_tooltip
-                }
+                remove_magic_injury_effect = { REDUCE_SEVERITY = yes }
+            }
+            else = {
+                custom_tooltip = wc_dispel_no_effect_tooltip
             }
         }
         else_if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:coagulation_rank
-                        var:coagulation_rank = 2
-                    }
-                    AND = {
-                        NOT = {
-                            exists = var:coagulation_rank
-                        }
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 2
-                    }
+            limit = { scope:wc_healing_rank = 2 }
+            if = {
+                limit = {
+                    target_has_poison_trigger = yes
                 }
+                remove_poison_effect = yes
             }
-            scope:this_recipient = {
-                if = {
-                    limit = {
-                        target_has_poison_trigger = yes
-                    }
-                    remove_poison_effect = yes
-                }
-                else = {
-                    custom_tooltip = wc_dispel_no_effect_tooltip
-                }
+            else = {
+                custom_tooltip = wc_dispel_no_effect_tooltip
             }
         }
         else_if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:coagulation_rank
-                        var:coagulation_rank = 1
-                    }
-                    AND = {
-                        NOT = {
-                            exists = var:coagulation_rank
-                        }
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 1
-                    }
+            limit = { scope:wc_healing_rank = 1 }
+            if = {
+                limit = {
+                    target_has_injury_trigger = yes
                 }
+                remove_injury_effect = { REDUCE_SEVERITY = yes }
             }
-            scope:this_recipient = {
-                if = {
-                    limit = {
-                        target_has_injury_trigger = yes
-                    }
-                    remove_injury_effect = { REDUCE_SEVERITY = yes }
-                }
-                else = {
-                    custom_tooltip = wc_dispel_no_effect_tooltip
-                }
+            else = {
+                custom_tooltip = wc_dispel_no_effect_tooltip
             }
         }
     }
@@ -748,19 +725,14 @@ cast_blood_boil_effect = {
     get_recipient_effect = { SPELL = blood_boil }
     if = {
         limit = {
-            exists = scope:this_recipient
-            OR = {
-                any_war_enemy = {
-                    any_army = {
-                        exists = army_commander
-                        army_commander = scope:this_recipient.army_commander
-                    }
-                }
-            }
+            exists = scope:this_recipient.army_owner
+            exists = scope:this_recipient.army_commander
+            target_is_enemy_commander_trigger = { TARGET = scope:this_recipient }
         }
         scope:this_recipient.army_commander = {
             if = {
                 limit = {
+                    is_alive = yes
                     NOT = {
                         has_trait = blood_plague
                     }
@@ -771,51 +743,34 @@ cast_blood_boil_effect = {
                     value = wc_death_magic_resistance_dodge_value
                 }
                 add_trait = blood_plague
-                add_opinion = {
-                    modifier = wc_plagued_me
-                    target = root
-                }
+                wc_add_spell_hit_opinion_effect = { MODIFIER = wc_plagued_me CASTER = root }
             }
         }
 
         custom_tooltip = {
             text = wc_spell_blood_boil_knights_tt
-            scope:this_recipient.army_owner = {
-                every_knight = {
-                    limit = {
-                        exists = knight_army
-                        knight_army = scope:this_recipient
-                    }
-
-                    add_to_list = knights
-                }
-            }
-            scope:this_recipient.army_commander = {
-                every_knight = {
-                    limit = {
-                        exists = knight_army
-                        knight_army = scope:this_recipient
-                    }
-
-                    add_to_list = knights
-                }
-            }
-            every_in_list = {
-                list = knights
+            scope:this_recipient.army_owner = { wc_blood_boil_knights_effect = yes }
+            scope:this_recipient.army_commander ?= {
                 if = {
-                    limit = {
-                        NOT = {
-                            has_trait = blood_plague
-                        }
-                    }
-                    add_trait = blood_plague
-                    add_opinion = {
-                        modifier = wc_plagued_me
-                        target = root
-                    }
+                    limit = { this != scope:this_recipient.army_owner }
+                    wc_blood_boil_knights_effect = yes
                 }
             }
         }
+    }
+}
+
+# Check the army at the moment of impact. A knight already hit as commander is skipped.
+wc_blood_boil_knights_effect = {
+    every_knight = {
+        limit = {
+            is_alive = yes
+            exists = knight_army
+            knight_army = scope:this_recipient
+            NOT = { has_trait = blood_plague }
+        }
+        add_trait = blood_plague
+        wc_add_spell_hit_opinion_effect = { MODIFIER = wc_plagued_me CASTER = root }
     }
 }
 
@@ -838,31 +793,17 @@ cast_strangulate_effect = {
 }
 
 cast_supreme_raise_dead_effect = {
+    clear_saved_scope = new_target
+    clear_saved_scope = resurrected_character
+    clear_saved_scope = first_recipient
+    get_recipient_effect = { SPELL = supreme_raise_dead }
+    scope:this_recipient ?= { save_temporary_scope_as = first_recipient }
+    clear_saved_scope = raise_dead_type
     if = {
-        limit = { exists = var:supreme_raise_dead_recipient }
-        var:supreme_raise_dead_recipient = {
-            save_temporary_scope_as = first_recipient
-        }
-
-        var:raise_dead_type ?= {
-            save_scope_as = raise_dead_type
-        }
+        limit = { exists = scope:wc_preview_caster }
+        var:current_raise_dead_type ?= { save_scope_as = raise_dead_type }
     }
-    else_if = {
-        limit = {
-            exists = var:current_spell_name
-            var:current_spell_name = flag:supreme_raise_dead
-            #exists = var:spellbook_open
-            exists = var:spell_recipient
-        }
-        var:spell_recipient ?= {
-            save_temporary_scope_as = first_recipient
-        }
-
-        var:current_raise_dead_type ?= {
-            save_scope_as = raise_dead_type
-        }
-    }
+    else = { var:supreme_raise_dead_type ?= { save_scope_as = raise_dead_type } }
 
     scope:first_recipient ?= {
         if = {
@@ -880,9 +821,9 @@ cast_supreme_raise_dead_effect = {
                 if = {
                     limit = {
                         NOT = {
-                            scope:first_recipient = root
+                            scope:first_recipient = scope:real_caster
                         }
-                        root = {
+                        scope:real_caster = {
                             has_perk = death_magic_tree_1_perk_8
                         }
                     }
@@ -893,9 +834,9 @@ cast_supreme_raise_dead_effect = {
                 if = {
                     limit = {
                         NOT = {
-                            scope:first_recipient = root
+                            scope:first_recipient = scope:real_caster
                         }
-                        root = {
+                        scope:real_caster = {
                             has_perk = death_magic_tree_1_perk_6
                         }
                         eternal_suffering_value > 0
@@ -917,7 +858,7 @@ cast_supreme_raise_dead_effect = {
                     }
                     wc_resurrect_CHARACTER_with_STATUS_effect = { CHARACTER = scope:first_recipient STATUS = undead }
                     scope:resurrected_character ?= {
-                        root = { add_courtier = prev }
+                        wc_join_raiser_court_effect = yes
                         save_scope_as = new_target
                     }
                 }
@@ -964,33 +905,14 @@ cast_supreme_raise_dead_effect = {
                     }
                 }
             }
-
-            root = {
-                remove_variable = raise_dead_type
-            }
         }
     }
 }
 
 cast_army_of_the_dead_effect = {
-    if = {
-        limit = { exists = var:army_of_the_dead_recipient }
-        var:army_of_the_dead_recipient = {
-            save_temporary_scope_as = first_recipient
-        }
-    }
-    else_if = {
-        limit = {
-            exists = var:current_spell_name
-            var:current_spell_name = flag:army_of_the_dead
-            exists = var:spellbook_open
-            exists = var:spell_recipient
-        }
-        var:spell_recipient = {
-            save_temporary_scope_as = first_recipient
-        }
-    }
-
+    clear_saved_scope = first_recipient
+    get_recipient_effect = { SPELL = army_of_the_dead }
+    scope:this_recipient ?= { save_temporary_scope_as = first_recipient }
     scope:first_recipient ?= {
         root = {
             save_scope_value_as = {
@@ -1006,31 +928,50 @@ cast_army_of_the_dead_effect = {
                 origin = scope:first_recipient.title_province
             }
         }
-        change_development_level = {
-            subtract = scope:first_recipient.development_level
+        change_prosperity_level = {
+            subtract = scope:first_recipient.prosperity_level
+        }
+    }
+}
+
+# Run on the caster. The seven ordinary options are always available.
+# Keep the selected type until the ritual finishes or is cancelled.
+wc_ai_choose_epidemic_effect = {
+    random_list = {
+        20 = { set_variable = { name = epidemic_type value = flag:smallpox } }
+        2 = { set_variable = { name = epidemic_type value = flag:bubonic_plague } }
+        20 = { set_variable = { name = epidemic_type value = flag:typhus } }
+        20 = { set_variable = { name = epidemic_type value = flag:consumption } }
+        20 = { set_variable = { name = epidemic_type value = flag:measles } }
+        20 = { set_variable = { name = epidemic_type value = flag:dysentery } }
+        20 = { set_variable = { name = epidemic_type value = flag:ergotism } }
+        50 = {
+            trigger = { has_perk = death_magic_tree_1_perk_3 }
+            modifier = { add = 100 has_focus = death_magic_focus_1 }
+            set_variable = { name = epidemic_type value = flag:frost_fever }
+        }
+        50 = {
+            trigger = { has_perk = death_magic_tree_3_perk_2 }
+            modifier = { add = 100 has_focus = death_magic_focus_3 }
+            set_variable = { name = epidemic_type value = flag:blood_plague }
+        }
+        50 = {
+            trigger = { has_perk = death_magic_tree_2_perk_5 }
+            modifier = { add = 100 has_focus = death_magic_focus_2 }
+            set_variable = { name = epidemic_type value = flag:crypt_fever }
+        }
+        50 = {
+            trigger = { has_perk = shadow_magic_tree_1_perk_2 }
+            modifier = { add = 100 has_focus_shadow_magic_trigger = yes }
+            set_variable = { name = epidemic_type value = flag:void_sickness }
         }
     }
 }
 
 cast_epidemic_effect = {
-    if = {
-        limit = { exists = var:epidemic_recipient }
-        var:epidemic_recipient = {
-            save_temporary_scope_as = first_recipient
-        }
-    }
-    else_if = {
-        limit = {
-            exists = var:current_spell_name
-            var:current_spell_name = flag:epidemic
-            exists = var:spellbook_open
-            exists = var:spell_recipient
-        }
-        var:spell_recipient = {
-            save_temporary_scope_as = first_recipient
-        }
-    }
-
+    clear_saved_scope = first_recipient
+    get_recipient_effect = { SPELL = epidemic }
+    scope:this_recipient ?= { save_temporary_scope_as = first_recipient }
     scope:first_recipient ?= {
         # if = {
         #     limit = {
@@ -1077,7 +1018,7 @@ cast_epidemic_effect = {
                 }
             }
 
-            county.holder = {
+            county.holder ?= {
                 if = {
                     limit = {
                         NOT = { this = root }
@@ -1105,26 +1046,34 @@ cast_epidemic_effect = {
 
 cast_crimson_binding_effect = {
     get_recipient_effect = { SPELL = crimson_binding }
-
-    scope:this_recipient ?= {
-        root = {
-            save_scope_as = caster
-            save_temporary_scope_value_as = {
-                name = duration
-                value = wc_spell_crimson_binding_duration_days_value
-            }
-
+    if = {
+        limit = {
+            exists = scope:this_recipient
+            NOT = { var:should_reflect ?= yes }
+            wc_crimson_binding_target_trigger = { TARGET = scope:this_recipient }
+        }
+        scope:real_caster = {
+            save_temporary_scope_value_as = { name = duration value = wc_spell_crimson_binding_duration_days_value }
+        }
+        scope:initiator = {
             set_variable = {
                 name = crimson_binding_target
                 value = scope:this_recipient
                 days = wc_current_spell_duration
             }
         }
-
-        add_character_modifier = {
-            modifier = wc_crimson_binding_modifier
-            desc = wc_death_and_decay_county_modifier_caster_desc
-            days = wc_current_spell_duration
+        scope:this_recipient = {
+            # If dispelled and rebound, only the new owner can consume the bond.
+            set_variable = {
+                name = wc_crimson_binding_owner
+                value = scope:initiator
+                days = wc_current_spell_duration
+            }
+            add_character_modifier = {
+                modifier = wc_crimson_binding_modifier
+                desc = wc_death_and_decay_county_modifier_caster_desc
+                days = wc_current_spell_duration
+            }
         }
     }
 }
@@ -1134,17 +1083,15 @@ cast_realm_of_necrosis_effect = {
         limit = {
             exists = scope:cancel
         }
-        var:realm_of_necrosis_recipient = {
-            remove_character_modifier = wc_necrotic_rule_modifier
+        var:realm_of_necrosis_recipient ?= {
+            if = { limit = { is_alive = yes } remove_character_modifier = wc_necrotic_rule_modifier }
         }
     }
     else = {
         get_recipient_effect = { SPELL = realm_of_necrosis }
 
         scope:this_recipient ?= {
-            add_character_modifier = {
-                modifier = wc_necrotic_rule_modifier
-            }
+            wc_apply_channel_modifier_effect = { SPELL = realm_of_necrosis MODIFIER = wc_necrotic_rule_modifier }
         }
     }
 }

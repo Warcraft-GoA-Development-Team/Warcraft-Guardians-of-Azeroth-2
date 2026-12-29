@@ -18,108 +18,64 @@
 }
 
 cast_flash_of_light_effect = { # Refer to Dispel sheet
-    get_recipient_effect = { SPELL = flash_of_light }
-    if = {
-        limit = {
-            exists = scope:this_recipient
-        }
-        # Look at ranks first
+    wc_get_healing_cast_effect = { SPELL = flash_of_light }
+
+    scope:this_recipient ?= {
         if = {
-            limit = {
-                OR = { # current_spell_rank is for tooltips
-                    AND = {
-                        exists = var:flash_of_light_rank
-                        var:flash_of_light_rank = 3
-                    }
-                    AND = {
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 3
-                    }
+            limit = { scope:wc_healing_rank = 3 }
+            if = {
+                limit = {
+                    target_has_magic_illness_trigger = yes
                 }
+                remove_magic_illness_effect =  yes
             }
-            scope:this_recipient = {
-                if = {
-                    limit = {
-                        target_has_magic_illness_trigger = yes
-                    }
-                    remove_magic_illness_effect =  yes
+            else_if = {
+                limit = {
+                    target_has_major_illness_trigger = yes
                 }
-                else_if = {
-                    limit = {
-                        target_has_major_illness_trigger = yes
-                    }
-                    remove_major_illness_effect = yes
+                remove_major_illness_effect = yes
+            }
+            else_if = {
+                limit = {
+                    target_has_curse_trigger = yes
                 }
-                else_if = {
-                    limit = {
-                        target_has_curse_trigger = yes
-                    }
-                    remove_curse_effect = yes
-                }
-                else = {
-                    custom_tooltip = wc_dispel_no_effect_tooltip
-                }
+                remove_curse_effect = yes
+            }
+            else = {
+                custom_tooltip = wc_dispel_no_effect_tooltip
             }
         }
         else_if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:flash_of_light_rank
-                        var:flash_of_light_rank = 2
-                    }
-                    AND = {
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 2
-                    }
+            limit = { scope:wc_healing_rank = 2 }
+            if = {
+                limit = {
+                    target_has_magic_injury_trigger = yes
                 }
+                remove_magic_injury_effect = { REDUCE_SEVERITY = yes }
             }
-            scope:this_recipient = {
-                if = {
-                    limit = {
-                        target_has_magic_injury_trigger = yes
-                    }
-                    remove_magic_injury_effect = { REDUCE_SEVERITY = yes }
+            else_if = {
+                limit = {
+                    target_has_illness_trigger = yes
                 }
-                else_if = {
-                    limit = {
-                        target_has_illness_trigger = yes
-                    }
-                    remove_illness_effect = yes
-                }
-                else = {
-                    custom_tooltip = wc_dispel_no_effect_tooltip
-                }
+                remove_illness_effect = yes
+            }
+            else = {
+                custom_tooltip = wc_dispel_no_effect_tooltip
             }
         }
         else_if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:flash_of_light_rank
-                        var:flash_of_light_rank = 1
-                    }
-                    AND = {
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 1
-                    }
+            limit = { scope:wc_healing_rank = 1 }
+            if = {
+                limit = {
+                    target_has_injury_trigger = yes
                 }
+                remove_injury_effect = { REDUCE_SEVERITY = yes }
             }
-            scope:this_recipient = {
-                if = {
-                    limit = {
-                        target_has_injury_trigger = yes
-                    }
-                    remove_injury_effect = { REDUCE_SEVERITY = yes }
-                }
-                else = {
-                    custom_tooltip = wc_dispel_no_effect_tooltip
-                }
+            else = {
+                custom_tooltip = wc_dispel_no_effect_tooltip
             }
         }
-
     }
-
 }
 
 cast_dispel_effect = {
@@ -255,7 +211,11 @@ cast_judgement_effect = {
         custom_tooltip = wc_judgement_tt
         hidden_effect = {
             every_secret = {
-                expose_secret = scope:real_caster
+                # Exposing a linked secret can invalidate a later entry in this loop.
+                if = {
+                    limit = { can_be_exposed_by = scope:real_caster }
+                    expose_secret = scope:real_caster
+                }
             }
         }
     }
@@ -274,16 +234,50 @@ cast_expulsion_effect = {
 }
 
 cast_exorcism_effect = {
-    get_recipient_effect = { SPELL = exorcism }
     save_temporary_scope_value_as = {
         name = duration
         value = wc_spell_exorcism_duration_days_value
     }
-    scope:this_recipient ?= {
+    if = {
+        limit = { wc_spell_effect_rank_value = 2 }
+        wc_apply_group_hits_effect = { SPELL = exorcism HIT = wc_apply_exorcism_character_effect }
+    }
+    else = {
+        get_recipient_effect = { SPELL = exorcism }
+        scope:this_recipient ?= {
+            if = { limit = { is_alive = yes } wc_apply_exorcism_character_effect = yes }
+        }
+    }
+}
+
+wc_apply_exorcism_character_effect = {
+    if = {
+        limit = { NOT = { target_has_max_stacks_trigger = { SPELL = flag:exorcism } } }
         excorism_effect = yes
     }
 }
+
 excorism_effect = {
+    # A dispel can remove the modifier before its timed slots expire.
+    if = {
+        limit = { NOT = { has_character_modifier = wc_exorcism_modifier } }
+        if = { limit = { has_variable = exorcism } remove_variable = exorcism }
+        if = { limit = { has_variable = exorcism_2 } remove_variable = exorcism_2 }
+        if = { limit = { has_variable = exorcism_3 } remove_variable = exorcism_3 }
+    }
+    # Reuse the first free slot. Each stack expires with its own cast.
+    if = {
+        limit = { NOT = { has_variable = exorcism } }
+        set_variable = { name = exorcism value = 1 days = wc_current_spell_duration }
+    }
+    else_if = {
+        limit = { NOT = { has_variable = exorcism_2 } }
+        set_variable = { name = exorcism_2 value = 1 days = wc_current_spell_duration }
+    }
+    else_if = {
+        limit = { NOT = { has_variable = exorcism_3 } }
+        set_variable = { name = exorcism_3 value = 1 days = wc_current_spell_duration }
+    }
     add_character_modifier = {
         modifier = wc_exorcism_modifier
         days = wc_current_spell_duration
@@ -300,63 +294,18 @@ excorism_effect = {
         }
         add_or_increase_magic_injury_effect = { CASTER = scope:real_caster INJURY = burned }
     }
-    if = { # counting stacks
-        limit = {
-            has_variable = exorcism
-        }
-        set_variable = {
-            name = exorcism_2
-            value = 1
-            days = wc_current_spell_duration
-        }
-    }
-    else_if = {
-        limit = {
-            has_variable = exorcism_2
-        }
-        set_variable = {
-            name = exorcism_3
-            value = 1
-            days = wc_current_spell_duration
-        }
-    }
-    else = {
-        set_variable = {
-            name = exorcism
-            value = 1
-            days = wc_current_spell_duration
-        }
-    }
 }
 cast_avenging_wrath_effect = {
     get_recipient_effect = { SPELL = avenging_wrath }
-
-    if = {
-        limit = {
-            exists = scope:this_recipient
-            OR = {
-                var:current_target_type ?= flag:character
-                var:avenging_wrath_target_type ?= flag:character
-            }
-        }
-
-        scope:this_recipient = {
-            avenging_wrath_character_effect = yes
-        }
-    }
-    if = {
-        limit = {
-            exists = scope:this_recipient
-            OR = {
-                var:current_target_type ?= flag:enemy_army
-                var:avenging_wrath_target_type ?= flag:enemy_army
-            }
-        }
-        scope:this_recipient.army_commander = {
-            avenging_wrath_character_effect = yes
-        }
-        scope:this_recipient = {
+    scope:this_recipient ?= {
+        if = {
+            limit = { is_army_trigger = yes }
+            army_commander ?= { avenging_wrath_character_effect = yes }
             deplete_army_by_percentage = 0.2
+        }
+        else_if = {
+            limit = { is_character_trigger = yes is_alive = yes }
+            avenging_wrath_character_effect = yes
         }
     }
 }
@@ -373,6 +322,7 @@ avenging_wrath_character_effect = {
     }
     add_trait = holy_wrath
     hidden_effect = {
+        save_scope_as = wc_wrath_target
         scope:real_caster = {
             if = {
                 limit = {
@@ -384,25 +334,25 @@ avenging_wrath_character_effect = {
                     }
                     30 = {
                         trigger = {
-                            scope:this_recipient = { NOT = { has_trait = incapable } }
+                            scope:wc_wrath_target = { NOT = { has_trait = incapable } }
                         }
                         modifier = {
                             add = 20
-                            scope:this_recipient = { has_trait = being_undead }
+                            scope:wc_wrath_target = { has_trait = being_undead }
                         }
                         modifier = {
                             add = 20
-                            scope:this_recipient = { has_trait = being_demon }
+                            scope:wc_wrath_target = { has_trait = being_demon }
                         }
                         modifier = {
                             add = 20
-                            scope:this_recipient = { has_trait = being_void }
+                            scope:wc_wrath_target = { has_trait = being_void }
                         }
                         send_interface_toast = {
                             title = holy_retribution_title
-                            left_icon = scope:this_recipient
+                            left_icon = scope:wc_wrath_target
                             right_icon = scope:real_caster
-                            scope:this_recipient = {
+                            scope:wc_wrath_target = {
                                 add_trait = incapable
                                 if = {
                                     limit = {
@@ -483,6 +433,7 @@ proc_salvation_effect = {
             scope:salvation_caster = {
                 is_alive = yes
             }
+            NOT = { this = scope:salvation_caster }
         }
         add_opinion = {
             modifier = wc_saved_me_salvation
@@ -491,7 +442,7 @@ proc_salvation_effect = {
     }
 
     if = {
-        limit = { exists = scope:killer }
+        limit = { exists = scope:killer NOT = { this = scope:killer } }
         add_opinion = { modifier = attempted_to_kill_me target = scope:killer }
     }
 
@@ -502,30 +453,33 @@ cast_bless_effect = {
     get_recipient_effect = { SPELL = bless }
 
     scope:this_recipient ?= {
-        scope:real_caster = {
-            save_temporary_scope_value_as = {
-                name = duration
-                value = wc_spell_bless_duration_days_value
-            }
-        }
-        custom_tooltip = wc_bless_effect
         if = {
-            limit = { has_variable_list = bless_eligible_modifiers }
-            clear_variable_list = bless_eligible_modifiers
-        }
-        every_spell_modifier_effect = { EFFECT = bless_add_modifier_to_list_effect }
-        if = {
-            limit = { has_variable_list = bless_eligible_modifiers }
-            random_in_list = {
-                variable = bless_eligible_modifiers
-                save_scope_as = bless_modifier
+            limit = { is_alive = yes }
+            scope:real_caster = {
+                save_temporary_scope_value_as = {
+                    name = duration
+                    value = wc_spell_bless_duration_days_value
+                }
             }
-            every_spell_modifier_effect = { EFFECT = bless_apply_selected_modifier_effect }
-            clear_variable_list = bless_eligible_modifiers
-        }
-        add_character_flag = {
-            flag = wc_recently_blessed
-            years = 1
+            custom_tooltip = wc_bless_effect
+            if = {
+                limit = { has_variable_list = bless_eligible_modifiers }
+                clear_variable_list = bless_eligible_modifiers
+            }
+            every_spell_modifier_effect = { EFFECT = bless_add_modifier_to_list_effect }
+            if = {
+                limit = { has_variable_list = bless_eligible_modifiers }
+                random_in_list = {
+                    variable = bless_eligible_modifiers
+                    save_scope_as = bless_modifier
+                }
+                every_spell_modifier_effect = { EFFECT = bless_apply_selected_modifier_effect }
+                clear_variable_list = bless_eligible_modifiers
+            }
+            add_character_flag = {
+                flag = wc_recently_blessed
+                years = 1
+            }
         }
     }
 }
@@ -599,10 +553,24 @@ bless_apply_selected_modifier_effect = {
 cast_divine_shield_effect = {
     get_recipient_effect = { SPELL = divine_shield }
 
-    scope:this_recipient ?= {
-        add_character_modifier = {
-            modifier = wc_divine_shield_modifier
-            days = wc_spell_divine_shield_duration_days_value
+    if = {
+        limit = {
+            exists = scope:this_recipient
+            scope:this_recipient = { is_alive = yes }
+            exists = scope:real_caster
+            scope:real_caster = { is_alive = yes }
+        }
+        scope:real_caster = {
+            save_temporary_scope_value_as = {
+                name = duration
+                value = wc_spell_divine_shield_duration_days_value
+            }
+        }
+        scope:this_recipient = {
+            add_character_modifier = {
+                modifier = wc_divine_shield_modifier
+                days = wc_current_spell_duration
+            }
         }
     }
 }
@@ -752,6 +720,27 @@ move_consecration_effect = {
     }
 }
 
+# Cancellation clears the interrupted spell's rank before its cooldown starts.
+wc_rebuke_interrupt_effect = {
+    clear_saved_scope = wc_interrupted_rank
+    if = {
+        limit = { exists = var:$SPELL$_rank }
+        save_temporary_scope_value_as = { name = wc_interrupted_rank value = var:$SPELL$_rank }
+    }
+    wc_save_cancel_context_effect = { PATH = rebuke }
+    cancel_cast_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
+    if = {
+        limit = { exists = scope:wc_interrupted_rank }
+        put_spell_on_cooldown_effect = { SPELL = $SPELL$ RANK = scope:wc_interrupted_rank TYPE = $TYPE$ }
+        clear_saved_scope = wc_interrupted_rank
+    }
+    wc_restore_cancel_context_effect = { PATH = rebuke }
+}
+
+wc_rebuke_interrupt_effect_elemental = {
+    wc_rebuke_interrupt_effect = { SPELL = $SPELL$ RANK = $RANK$ TYPE = $TYPE$ }
+}
+
 cast_rebuke_effect = {
     get_recipient_effect = { SPELL = rebuke }
 
@@ -780,20 +769,18 @@ cast_rebuke_effect = {
                         this = flag:rebuke
                     }
                 }
-                save_scope_as = spell_to_kick
+                save_temporary_scope_as = wc_rebuke_spell
                 hidden_effect = {
                     scope:this_recipient = {
                         scope:real_caster = { save_temporary_scope_as = rebuker }
-                        execute_scoped_spell_effect = {
-                            EFFECT = cancel_cast_effect
-                            SPELL = scope:spell_to_kick
-                        }
-                        execute_scoped_spell_effect = {
-                            EFFECT = put_spell_on_cooldown_effect
-                            SPELL = scope:spell_to_kick
+                        wc_dispatch_spell_effect = {
+                            EFFECT = wc_rebuke_interrupt_effect
+                            SPELL = scope:wc_rebuke_spell
+                            RANK = 0
                         }
                     }
                 }
+                clear_saved_scope = wc_rebuke_spell
             }
         }
     }
@@ -833,7 +820,7 @@ cast_divine_storm_effect = {
         }
         
         change_county_control = -100
-        change_development_level = -10
+        change_prosperity_level = -10
         custom_tooltip = wc_divine_storm_tt
         every_in_de_jure_hierarchy = {
             if = {
@@ -844,13 +831,14 @@ cast_divine_storm_effect = {
                     modifier = wc_divine_storm_county_modifier
                     days = wc_current_spell_duration
                 }
-                trigger_event = {
-                    on_action = wc_divine_storm_county_pulse
-                }
+                # Court arrivals and later pulses run outside the original cast.
                 set_variable = {
                     name = divine_storm_caster
-                    value = root
+                    value = scope:real_caster
                     days = wc_current_spell_duration
+                }
+                trigger_event = {
+                    on_action = wc_divine_storm_county_pulse
                 }
             }
             else_if = {
@@ -882,7 +870,7 @@ apply_character_divine_storm_effect = {
         }
         if = {
             limit = {
-                location.county = { has_variable = divine_storm_caster }
+                exists = location.county.var:divine_storm_caster
             }
             location.county.var:divine_storm_caster = { save_scope_as = county_spell_caster }
             send_interface_toast = {
@@ -902,7 +890,7 @@ apply_character_divine_storm_effect = {
                     }
                     random_list = {
                         40 = {
-                            add_or_increase_magic_injury_effect = { CASTER = scope:real_caster INJURY = burned }
+                            add_or_increase_magic_injury_effect = { CASTER = scope:county_spell_caster INJURY = burned }
                         }
                         40 = {
                             if = {
@@ -920,7 +908,7 @@ apply_character_divine_storm_effect = {
                                 always = yes
                                 add = wc_light_magic_resistance_value_neg
                             }
-                            override_death_killer_effect = { death_reason = death_divine_storm killer = scope:real_caster }
+                            override_death_killer_effect = { death_reason = death_divine_storm killer = scope:county_spell_caster }
                         }
                         30 = {
                             add_trait = holy_wrath
@@ -953,7 +941,7 @@ apply_character_divine_storm_effect = {
                     }
                     random_list = {
                         40 = {
-                            add_or_increase_magic_injury_effect = { CASTER = scope:real_caster INJURY = burned }
+                            add_or_increase_magic_injury_effect = { CASTER = location.county.var:divine_storm_caster INJURY = burned }
                         }
                         40 = {
                             if = {
@@ -971,7 +959,7 @@ apply_character_divine_storm_effect = {
                                 always = yes
                                 add = wc_light_magic_resistance_value_neg
                             }
-                            override_death_killer_effect = { death_reason = death_divine_storm killer = scope:real_caster }
+                            override_death_effect = { death_reason = death_divine_storm }
                         }
                         30 = {
                             add_trait = holy_wrath
@@ -993,10 +981,17 @@ apply_character_divine_storm_effect = {
 }
 
 cast_blessed_bastion_effect = {
+    # Personal and county duration bonuses both come from the actual caster.
     scope:real_caster = {
+        save_temporary_scope_value_as = {
+            name = duration
+            value = wc_spell_blessed_bastion_duration_days_value
+        }
+    }
+    scope:initiator = {
         add_character_modifier = {
             modifier = wc_blessed_bastion_modifier
-            days = wc_spell_blessed_bastion_duration_days_value
+            days = wc_current_spell_duration
         }
     }
     if = {
@@ -1016,7 +1011,7 @@ blessed_bastion_effect = {
         every_de_jure_county = {
             add_county_modifier = {
                 modifier = wc_blessed_bastion_county_modifier
-                days = wc_spell_blessed_bastion_duration_days_value
+                days = wc_current_spell_duration
             }
         }
     }
@@ -1033,16 +1028,8 @@ final_stand_effect = {
         }
         add_piety = 500
         add_prestige = 1500
-        create_maa_regiment = {
-            type = armored_footmen
-            size = 3
-            check_can_recruit = no
-        }
-        create_maa_regiment = {
-            type = bombard
-            size = 1
-            check_can_recruit = no
-        }
+        # Succession runs after on_death. Check the heir's new status tomorrow.
+        trigger_event = { on_action = wc_final_stand_reinforcements days = 1 }
         faith = {
             change_fervor = {
                 value = 3
@@ -1057,7 +1044,10 @@ final_stand_effect = {
         }
         add_piety = 1000
         add_prestige = 1000
-        add_legitimacy = 300
+        if = {
+            limit = { has_legitimacy = yes }
+            add_legitimacy = 300
+        }
         faith = {
             change_fervor = {
                 value = 3
@@ -1074,84 +1064,58 @@ cast_power_word_barrier_effect = {
         }
         if = {
             limit = {
-                var:power_word_barrier_rank = 1
+                var:power_word_barrier_rank ?= 1
             }
-            var:power_word_barrier_recipient = {
-                remove_character_modifier = wc_power_word_barrier_modifier
+            var:power_word_barrier_recipient ?= {
+                if = { limit = { is_alive = yes } remove_character_modifier = wc_power_word_barrier_modifier }
             }
         }
-        else = {
+        else_if = {
+            limit = { var:power_word_barrier_rank ?= 2 }
             every_in_list = {
                 variable = power_word_barrier_targets_list
+                limit = { is_alive = yes }
                 remove_character_modifier = wc_power_word_barrier_modifier
             }
         }
     }
-    else = {
+    else_if = {
+        limit = {
+            var:casted_spell ?= flag:power_word_barrier
+            NOT = { exists = scope:wc_preview_caster }
+        }
         if = {
-            limit = {
-                OR = {
-                    AND = {
-                        exists = var:power_word_barrier_rank
-                        var:power_word_barrier_rank = 1
-                    }
-                    AND = {
-                        exists = var:current_spell_rank
-                        var:current_spell_rank = 1
-                        exists = var:spellbook_open
-                    }
-                }
-            }
-            if = {
-                limit = { exists = var:power_word_barrier_recipient }
-                var:power_word_barrier_recipient = {
-                    save_temporary_scope_as = power_word_barrier_this_recipient
-                }
-            }
-            else_if = {
-                limit = {
-                    exists = var:current_spell_name
-                    var:current_spell_name = flag:power_word_barrier
-                    exists = var:spellbook_open
-                    exists = var:spell_recipient
-                }
-                var:spell_recipient = {
-                    save_temporary_scope_as = power_word_barrier_this_recipient
-                }
-            }
-            scope:power_word_barrier_this_recipient = {
-                add_character_modifier = {
-                    modifier = wc_power_word_barrier_modifier
-                }
+            limit = { var:power_word_barrier_rank ?= 1 }
+            var:power_word_barrier_recipient ?= {
+                wc_apply_channel_modifier_effect = { SPELL = power_word_barrier MODIFIER = wc_power_word_barrier_modifier }
             }
         }
         else_if = {
-            limit = {
-                AND = {
-                    exists = var:current_spell_rank
-                    var:current_spell_rank = 2
-                    exists = var:spellbook_open
-                }
-            }
-            every_in_list = {
-                variable = spell_targets_list
-                add_character_modifier = {
-                    modifier = wc_power_word_barrier_modifier
-                }
-            }
-        }
-        else_if = {
-            limit = {
-                AND = {
-                    exists = var:power_word_barrier_rank
-                    var:power_word_barrier_rank = 2
-                }
-            }
+            limit = { var:power_word_barrier_rank ?= 2 }
             every_in_list = {
                 variable = power_word_barrier_targets_list
-                add_character_modifier = {
-                    modifier = wc_power_word_barrier_modifier
-                }
+                wc_apply_channel_modifier_effect = { SPELL = power_word_barrier MODIFIER = wc_power_word_barrier_modifier }
+            }
+        }
+    }
+    else_if = {
+        limit = {
+            scope:wc_preview_caster ?= this
+            NOT = { has_variable = casted_spell }
+            exists = root.var:spellbook_open
+            var:current_spell_name ?= flag:power_word_barrier
+        }
+        if = {
+            limit = { var:current_spell_rank ?= 1 }
+            var:spell_recipient ?= {
+                add_character_modifier = { modifier = wc_power_word_barrier_modifier }
+            }
+        }
+        else_if = {
+            limit = { var:current_spell_rank ?= 2 }
+            every_in_list = {
+                variable = spell_targets_list
+                add_character_modifier = { modifier = wc_power_word_barrier_modifier }
             }
         }
     }

@@ -1,63 +1,101 @@
 ﻿
-ai_spell_target_character_modifier_value = { 
+@wc_ai_player_target_weight_mult = 1.0
+
+# Evaluated on the initiator, including when a subordinate casts the spell.
+wc_ai_spell_military_power = {
+    value = 0
+    if = {
+        limit = { is_ruler = yes }
+        add = military_power
+    }
+    else_if = {
+        limit = { is_courtier = yes exists = employer }
+        add = employer.military_power
+    }
+}
+
+wc_ai_spell_power_adjustment = {
+    value = 0
+    # Only a stronger target incurs a penalty, so the denominator is positive.
+    if = {
+        limit = {
+            is_ruler = yes
+            save_temporary_scope_value_as = {
+                name = wc_initiator_power
+                value = scope:initiator.wc_ai_spell_military_power
+            }
+            military_power > scope:wc_initiator_power
+        }
+        add = {
+            value = military_power
+            subtract = scope:wc_initiator_power
+            multiply = -100
+            divide = {
+                value = military_power
+                add = scope:wc_initiator_power
+            }
+        }
+    }
+}
+
+# Only compare status, relations, military power and recent targets when there is a choice.
+wc_ai_spell_target_preference = {
 
     value = 0 # Why should I pick this character?
 
-    if = { # More likely to cast on players
-        limit = { 
-            is_ai = no
-        }
-        add = 50
-    }
-    if = { 
-        limit = {
-            has_character_modifier = important_lore_character
-        }
-        add = 50
-    }
-
-    ### RELATIONS ###
-    # save_temporary_opinion_value_as = { name = target_opinion target = scope:ai_caster }
+    # Weigh relations and wars from the initiator's perspective.
+    # Spell state, self targeting and cast history belong to the caster.
+    # save_temporary_opinion_value_as = { name = target_opinion target = scope:initiator }
     if = {
         limit = {
             OR = {
-                scope:ai_caster = {
+                scope:caster = {
                     has_variable = spell_is_harmful
+                    # Haste uses the recipient-specific branches below.
+                    NOT = { var:current_spell_name = flag:haste }
                 }
                 AND = {
-                    scope:ai_caster != this
+                    scope:caster.var:current_spell_name = flag:death_coil
+                    NOT = { has_trait = being_undead }
+                }
+                AND = {
+                    scope:caster != this
                     spell_is_harmful_trigger_not_self = {
-                        SPELL = scope:ai_caster.var:current_spell_name
+                        SPELL = scope:caster.var:current_spell_name
                     }
                 }
             }
         }
 
-        add = "opinion(scope:ai_caster)"
+        add = "opinion(scope:initiator)"
         multiply = -3
+        if = {
+            limit = { has_character_modifier = important_lore_character }
+            add = -25
+        }
 
         if = {
             limit = {
-                is_vassal_or_below_of = scope:ai_caster 
+                is_vassal_or_below_of = scope:initiator
             }
             add = -25
         }
 
         if = {
             limit = {
-                scope:ai_caster = { has_any_mild_bad_relationship_with_character_trigger = { CHARACTER = prev } }
+                scope:initiator = { has_any_mild_bad_relationship_with_character_trigger = { CHARACTER = prev } }
             }
             add = 25
         }
         else_if = {
             limit = {
-                scope:ai_caster = { has_any_moderate_bad_relationship_with_character_trigger = { CHARACTER = prev } }
+                scope:initiator = { has_any_moderate_bad_relationship_with_character_trigger = { CHARACTER = prev } }
             }
             add = 50
         }
         else_if = {
             limit = {
-                scope:ai_caster = { has_any_worst_bad_relationship_with_character_trigger = { CHARACTER = prev } }
+                scope:initiator = { has_any_worst_bad_relationship_with_character_trigger = { CHARACTER = prev } }
             }
             add = 100
         }
@@ -65,14 +103,14 @@ ai_spell_target_character_modifier_value = {
         if = {
             limit = {
                 OR = {
-                    scope:ai_caster = { 
+                    scope:caster = {
                         any_in_list = {
                             variable = recently_casted_on_by_harmful_targets
-                            this = prev
+                            this = scope:wc_scored_spell_target
                         }
                     }
-                    scope:ai_caster = { is_at_war_with = prev }
-                    scope:ai_caster = { is_in_coalition_against_trigger = { CRISIS_HOLDER = prev } }
+                    scope:initiator = { is_at_war_with = prev }
+                    scope:initiator = { is_in_coalition_against_trigger = { CRISIS_HOLDER = prev } }
                 }
             }
             add = 250
@@ -81,32 +119,22 @@ ai_spell_target_character_modifier_value = {
         # too laggy
         # if = {
         #     limit = {
-        #         wc_mp_value < scope:ai_caster.wc_mp_value
+        #         wc_mp_value < scope:caster.wc_mp_value
         #     }
         #     add = {
         #         value = wc_mp_value
-        #         subtract = scope:ai_caster.wc_mp_value
+        #         subtract = scope:caster.wc_mp_value
         #         multiply = -2
         #     }
         # }
 
-        if = {
-            limit = {
-                is_ruler = yes
-                military_power > scope:ai_caster.military_power
-            }
-            add = {
-                value = military_power
-                subtract = scope:ai_caster.military_power
-                multiply = -1
-            }
-        }
+        add = wc_ai_spell_power_adjustment
 
         ### PERSONALITY ###
         if = {
             limit = {
                 has_trait = flagellant 
-                scope:ai_caster = prev
+                scope:caster = prev
             }
             add = 100
         }
@@ -120,83 +148,83 @@ ai_spell_target_character_modifier_value = {
 
             if = {
                 limit = {
-                    scope:ai_caster.var:last_harmful_cast ?= this
+                    scope:caster.var:last_harmful_cast ?= this
                 }
                 add = 100
             }
             else_if = {
                 limit = {
-                    scope:ai_caster.var:last_helpful_cast ?= this
+                    scope:caster.var:last_helpful_cast ?= this
                 }
                 add = -100
             }
 
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_light }
+                    scope:caster = { has_variable = magic_user_light }
                     is_magic_class_user_trigger_no_secret = { MAGIC = shadow }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_shadow }
+                    scope:caster = { has_variable = magic_user_shadow }
                     is_magic_class_user_trigger_no_secret = { MAGIC = light }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_death }
+                    scope:caster = { has_variable = magic_user_death }
                     is_magic_class_user_trigger_no_secret = { MAGIC = life }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_life }
+                    scope:caster = { has_variable = magic_user_life }
                     is_magic_class_user_trigger_no_secret = { MAGIC = death }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_order }
+                    scope:caster = { has_variable = magic_user_order }
                     is_magic_class_user_trigger_no_secret = { MAGIC = disorder }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_disorder }
+                    scope:caster = { has_variable = magic_user_disorder }
                     is_magic_class_user_trigger_no_secret = { MAGIC = order }
                 }
                 add = 100
             }
             if = {
                 limit = {   
-                    scope:ai_caster = { has_variable = magic_user_elemental_fire }
+                    scope:caster = { has_variable = magic_user_elemental_fire }
                     is_magic_class_user_trigger_no_secret = { MAGIC = elemental_water }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_elemental_water }
+                    scope:caster = { has_variable = magic_user_elemental_water }
                     is_magic_class_user_trigger_no_secret = { MAGIC = elemental_fire }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_elemental_air }
+                    scope:caster = { has_variable = magic_user_elemental_air }
                     is_magic_class_user_trigger_no_secret = { MAGIC = elemental_earth }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_elemental_earth }
+                    scope:caster = { has_variable = magic_user_elemental_earth }
                     is_magic_class_user_trigger_no_secret = { MAGIC = elemental_air }
                 }
                 add = 100
@@ -206,42 +234,50 @@ ai_spell_target_character_modifier_value = {
     else_if = {
         limit = {
             OR = {
-                scope:ai_caster = {
+                scope:caster = {
                     has_variable = spell_is_helpful
                 }
                 AND = {
-                    scope:ai_caster = this
+                    scope:caster.var:current_spell_name = flag:death_coil
+                    has_trait = being_undead
+                }
+                AND = {
+                    scope:caster = this
                     spell_is_helpful_trigger_self = {
-                        SPELL = scope:ai_caster.var:current_spell_name
+                        SPELL = scope:caster.var:current_spell_name
                     }
                 }
             }
         }
-        add = "opinion(scope:ai_caster)"
+        add = "opinion(scope:initiator)"
         multiply = 3
+        if = {
+            limit = { has_character_modifier = important_lore_character }
+            add = 25
+        }
 
         if = {
             limit = {
-                is_vassal_or_below_of = scope:ai_caster 
+                is_vassal_or_below_of = scope:initiator
             }
             add = 100
         }
 
         if = {
             limit = {
-                scope:ai_caster = { has_any_mild_good_relationship_with_character_trigger = { CHARACTER = prev } }
+                scope:initiator = { has_any_mild_good_relationship_with_character_trigger = { CHARACTER = prev } }
             }
             add = 25
         }
         else_if = {
             limit = {
-                scope:ai_caster = { has_any_moderate_good_relationship_with_character_trigger = { CHARACTER = prev } }
+                scope:initiator = { has_any_moderate_good_relationship_with_character_trigger = { CHARACTER = prev } }
             }
             add = 50
         }
         else_if = {
             limit = {
-                scope:ai_caster = { has_any_best_good_relationship_with_character_trigger = { CHARACTER = prev } }
+                scope:initiator = { has_any_best_good_relationship_with_character_trigger = { CHARACTER = prev } }
             }
             add = 100
         }
@@ -255,23 +291,23 @@ ai_spell_target_character_modifier_value = {
 
             if = {
                 limit = {
-                    scope:ai_caster.var:last_harmful_cast ?= this
+                    scope:caster.var:last_harmful_cast ?= this
                 }
                 add = -100
             }
             else_if = {
                 limit = {
-                    scope:ai_caster.var:last_helpful_cast ?= this
+                    scope:caster.var:last_helpful_cast ?= this
                 }
                 add = 100
             }
 
             if = {
                 limit = {
-                    scope:ai_caster = { 
+                    scope:caster = {
                         any_in_list = {
                             variable = recently_casted_on_by_helpful_targets
-                            this = prev
+                            this = scope:wc_scored_spell_target
                         }
                     }
                 }
@@ -280,76 +316,80 @@ ai_spell_target_character_modifier_value = {
 
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_light }
+                    scope:caster = { has_variable = magic_user_light }
                     is_magic_class_user_trigger_no_secret = { MAGIC = light }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_shadow }
+                    scope:caster = { has_variable = magic_user_shadow }
                     is_magic_class_user_trigger_no_secret = { MAGIC = shadow }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_death }
+                    scope:caster = { has_variable = magic_user_death }
                     is_magic_class_user_trigger_no_secret = { MAGIC = death }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_life }
+                    scope:caster = { has_variable = magic_user_life }
                     is_magic_class_user_trigger_no_secret = { MAGIC = life }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_order }
+                    scope:caster = { has_variable = magic_user_order }
                     is_magic_class_user_trigger_no_secret = { MAGIC = order }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_disorder }
+                    scope:caster = { has_variable = magic_user_disorder }
                     is_magic_class_user_trigger_no_secret = { MAGIC = disorder }
                 }
                 add = 100
             }
             if = {
                 limit = {   
-                    scope:ai_caster = { has_variable = magic_user_elemental_fire }
+                    scope:caster = { has_variable = magic_user_elemental_fire }
                     is_magic_class_user_trigger_no_secret = { MAGIC = elemental_fire }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_elemental_water }
+                    scope:caster = { has_variable = magic_user_elemental_water }
                     is_magic_class_user_trigger_no_secret = { MAGIC = elemental_water }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_elemental_air }
+                    scope:caster = { has_variable = magic_user_elemental_air }
                     is_magic_class_user_trigger_no_secret = { MAGIC = elemental_air }
                 }
                 add = 100
             }
             if = {
                 limit = {
-                    scope:ai_caster = { has_variable = magic_user_elemental_earth }
+                    scope:caster = { has_variable = magic_user_elemental_earth }
                     is_magic_class_user_trigger_no_secret = { MAGIC = elemental_earth }
                 }
                 add = 100
             }
         }
 
+    }
+    else_if = { # Neutral spells
+        limit = { has_character_modifier = important_lore_character }
+        add = 25
     }
 
     # Ryalois: This is a big change, but major_interset, minor_inrterest and any_neighboring_realm_owner are really expensive so evaluating them from characters that fail has_no_real_status_trigger in my opinion simply is not worth it.
@@ -364,19 +404,19 @@ ai_spell_target_character_modifier_value = {
 
         if  = {
             limit = {
-                scope:ai_caster = { is_of_major_interest_trigger = { CHARACTER = prev } }
+                scope:initiator = { is_of_major_interest_trigger = { CHARACTER = prev } }
             }
             add = 100
         }
         else_if  = {
             limit = {
-                scope:ai_caster = { is_of_minor_interest_trigger = { CHARACTER = prev } }
+                scope:initiator = { is_of_minor_interest_trigger = { CHARACTER = prev } }
             }
             add = 50
         }
         else_if = {
             limit = {
-                any_neighboring_realm_owner = { this = scope:ai_caster  }
+                any_neighboring_realm_owner = { this = scope:initiator  }
             }
             add = 50
         }
@@ -389,14 +429,14 @@ ai_spell_target_character_modifier_value = {
             if = {
                 limit = {
                     NOR = {
-                        is_vassal_or_below_of = scope:ai_caster 
-                        is_liege_or_above_of = scope:ai_caster 
+                        is_vassal_or_below_of = scope:initiator
+                        is_liege_or_above_of = scope:initiator
                     }
                 }
                 add = -50
             }
             else_if = {
-                limit = { scope:ai_caster = { has_variable = spell_is_ritual } }
+                limit = { scope:caster = { has_variable = spell_is_ritual } }
                 add = 50
             }
         }
@@ -404,43 +444,55 @@ ai_spell_target_character_modifier_value = {
             if = {
                 limit = {
                     NOR = {
-                        is_courtier_of = scope:ai_caster 
-                        is_pool_guest_of = scope:ai_caster 
+                        is_courtier_of = scope:initiator
+                        is_pool_guest_of = scope:initiator
                     }
                 }
                 add = -50
             }
             else_if = {
-                limit = { scope:ai_caster = { has_variable = spell_is_ritual } }
+                limit = { scope:caster = { has_variable = spell_is_ritual } }
                 add = 50
             }
         }
     }
 
+    add = wc_ai_spell_specific_target_score
+}
 
-    # Try and prevent casting on the same person every time
+# Candidate scope. Use the same prowess compensation as the spell modifier.
+wc_ai_cauterize_wound_bonus = {
+    value = wc_cauterize_wound_val
+    multiply = 10
+    if = { limit = { is_knight = yes } add = 50 }
+    if = { limit = { is_commanding_army = yes } add = 75 }
     if = {
         limit = {
-            scope:ai_caster.var:last_casted_character ?= this
+            OR = {
+                AND = { exists = commanding_army commanding_army = { is_army_in_combat = yes } }
+                AND = { exists = knight_army knight_army = { is_army_in_combat = yes } }
+            }
         }
-        add = -1000
+        add = 100
     }
+    if = { limit = { this = scope:caster } add = 50 }
+    if = { limit = { exists = scope:caster.employer this = scope:caster.employer } add = 50 }
+}
 
-    ### MAGIC MODIFIERS ###
-
-    ### EVENT MODIFIERS ###
+wc_ai_spell_specific_target_score = {
+    value = 0
 
     ### SPELL SPECIFIC MODIFIERS ###
 
     if = {
         limit = {
-            scope:ai_caster.var:current_spell_class = flag:order
+            scope:caster.var:current_spell_class = flag:order
         }
         ## ORDER 
 
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:create_portal
+                scope:caster.var:current_spell_name = flag:create_portal
                 is_travelling = yes
             }
             add = 50
@@ -448,13 +500,23 @@ ai_spell_target_character_modifier_value = {
     }
     else_if = {
         limit = {
-            scope:ai_caster.var:current_spell_class = flag:disorder
+            scope:caster.var:current_spell_class = flag:disorder
         }
         ## DISORDER
 
+        if = {
+            limit = {
+                scope:caster.var:current_spell_name = flag:mana_tap
+                save_temporary_scope_value_as = { name = wc_tap_mana_fraction value = wc_current_mana_percent_value }
+            }
+            if = { limit = { scope:wc_tap_mana_fraction >= 0.8 } add = 100 }
+            else_if = { limit = { scope:wc_tap_mana_fraction >= 0.6 } add = 75 }
+            else_if = { limit = { scope:wc_tap_mana_fraction >= 0.4 } add = 40 }
+            else = { subtract = 50 }
+        }
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:curse
+                scope:caster.var:current_spell_name = flag:curse
                 is_healthy = yes
             }
             
@@ -462,34 +524,34 @@ ai_spell_target_character_modifier_value = {
         }
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:subjugate
-                this.wc_mp_value > scope:ai_caster.wc_mp_value
+                scope:caster.var:current_spell_name = flag:subjugate
+                this.wc_mp_value > scope:caster.wc_mp_value
             }
             add = 25
         }
         if  = {
             limit = {
                 OR = {
-                    scope:ai_caster.var:current_spell_name = flag:immolate
-                    scope:ai_caster.var:current_spell_name = flag:fire_rain
+                    scope:caster.var:current_spell_name = flag:immolate
+                    scope:caster.var:current_spell_name = flag:fire_rain
                 }
-                scope:ai_caster = { any_war_enemy = { this = prev } }
+                scope:initiator = { any_war_enemy = { this = scope:wc_scored_spell_target } }
             }
             add = 50
         }
     }
     else_if = {
         limit = {
-            scope:ai_caster.var:current_spell_class = flag:life
+            scope:caster.var:current_spell_class = flag:life
         }
         ## LIFE
 
         # if  = {
         #     limit = {
-        #         scope:ai_caster.var:current_spell_name = flag:wildgrowth
+        #         scope:caster.var:current_spell_name = flag:wildgrowth
         #         any_held_title = {
         #             tier = county
-        #             development_level <= bad_development_level
+        #             prosperity_level <= bad_prosperity_level
         #         }
         #     }
         #     add = 50
@@ -497,8 +559,8 @@ ai_spell_target_character_modifier_value = {
         if  = {
             limit = {
                 OR = {
-                    scope:ai_caster.var:current_spell_name = flag:regrowth
-                    scope:ai_caster.var:current_spell_name = flag:dreamwalk
+                    scope:caster.var:current_spell_name = flag:regrowth
+                    scope:caster.var:current_spell_name = flag:dreamwalk
                 }
                 is_landless_adventurer = yes 
             }
@@ -507,29 +569,29 @@ ai_spell_target_character_modifier_value = {
         if  = {
             limit = {
                 OR = {
-                    scope:ai_caster.var:current_spell_name = flag:thrash
-                    scope:ai_caster.var:current_spell_name = flag:starfire
+                    scope:caster.var:current_spell_name = flag:thrash
+                    scope:caster.var:current_spell_name = flag:starfire
                 }
-                scope:ai_caster = { any_war_enemy = { this = prev } }
+                scope:initiator = { any_war_enemy = { this = scope:wc_scored_spell_target } }
             }
             add = 50
         }
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:motw
-                scope:ai_caster = { any_knight = { this = prev } }
+                scope:caster.var:current_spell_name = flag:motw
+                scope:initiator = { any_knight = { this = scope:wc_scored_spell_target } }
             }
             add = 50
         }
     }
     else_if = {
         limit = {
-            scope:ai_caster.var:current_spell_class = flag:death
+            scope:caster.var:current_spell_class = flag:death
         }
         ## DEATH 
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:give_disease
+                scope:caster.var:current_spell_name = flag:give_disease
                 is_healthy = yes 
             }
             add = 50
@@ -537,28 +599,30 @@ ai_spell_target_character_modifier_value = {
     }
     else_if = {
         limit = {
-            scope:ai_caster.var:current_spell_class = flag:light
+            scope:caster.var:current_spell_class = flag:light
         }
         ## LIGHT
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:salvation
-                is_good_salvation_target_trigger = { TARGET = prev }
+                scope:caster.var:current_spell_name = flag:salvation
+                scope:initiator = {
+                    is_good_salvation_target_trigger = { TARGET = scope:wc_scored_spell_target }
+                }
             }
             add = 250
         }
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:judgement
-                this.intrigue > scope:ai_caster.intrigue
+                scope:caster.var:current_spell_name = flag:judgement
+                this.intrigue > scope:caster.intrigue
             }
             add = 25
         }
         if  = {
             limit = {
                 OR = {
-                    scope:ai_caster.var:current_spell_name = flag:exorcism
-                    scope:ai_caster.var:current_spell_name = flag:avenging_wrath
+                    scope:caster.var:current_spell_name = flag:exorcism
+                    scope:caster.var:current_spell_name = flag:avenging_wrath
                 }
                 OR = {
                     culture = { has_same_culture_heritage = culture:eredruin }
@@ -572,20 +636,20 @@ ai_spell_target_character_modifier_value = {
         }
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:avenging_wrath
-                scope:ai_caster = { any_war_enemy = { this = prev } }
+                scope:caster.var:current_spell_name = flag:avenging_wrath
+                scope:initiator = { any_war_enemy = { this = scope:wc_scored_spell_target } }
             }
             add = 50
         }
     }
     else_if = {
         limit = {
-            scope:ai_caster.var:current_spell_class = flag:shadow
+            scope:caster.var:current_spell_class = flag:shadow
         }
         ## SHADOW
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:void_leader
+                scope:caster.var:current_spell_name = flag:summon_void_leader
                 OR = {
                     is_magic_type_criminal_trigger = { MAGICTYPE = shadow } 
                     is_magic_type_shunned_trigger = { MAGICTYPE = shadow } 
@@ -595,39 +659,476 @@ ai_spell_target_character_modifier_value = {
         }
         if  = {
             limit = {
-                scope:ai_caster.var:current_spell_name = flag:mutate
+                scope:caster.var:current_spell_name = flag:mutate
                 is_healthy = yes
             }
             add = 50
-        }
-        if  = {
-            limit = {
-                scope:ai_caster.var:current_spell_name = flag:mind_blast
-                scope:ai_caster = { 
-                    any_secret = {
-                        is_known_by = prev
-                        is_blackmailable_secret_trigger = { BLACKMAILER = prev PARTICIPANT = scope:ai_caster }
-                    }
-                }
-            }
-            add = 100
         }
     }
 
     if = {
         limit = {
             OR = {
-                scope:ai_caster.var:current_spell_name = flag:summon_fire_elemental
-                scope:ai_caster.var:current_spell_name = flag:summon_water_elemental
-                #scope:ai_caster.var:current_spell_name = flag:summon_air_elemental
-                scope:ai_caster.var:current_spell_name = flag:summon_earth_elemental
+                scope:caster.var:current_spell_name = flag:summon_fire_elemental
+                scope:caster.var:current_spell_name = flag:summon_water_elemental
+                scope:caster.var:current_spell_name = flag:summon_earth_elemental
             }
         }
-        add = -1000
+        # Only ranks 2 and 3 grant troops, sharing a cooldown on the recipient.
+        if = {
+            limit = {
+                scope:caster.var:current_spell_rank >= 2
+                has_character_flag = elemental_maa_cooldown
+            }
+            add = -1000
+        }
+        if = {
+            limit = { this = scope:caster }
+            add = 50
+        }
+        if = {
+            limit = { is_at_war = yes }
+            add = 100
+            # Count a losing side once, even if the target is in several wars.
+            if = {
+                limit = {
+                    any_character_war = {
+                        OR = {
+                            AND = { is_attacker = prev attacker_war_score < 0 }
+                            AND = { is_defender = prev defender_war_score < 0 }
+                        }
+                    }
+                }
+                add = 150
+            }
+        }
     }
 
     ## ELEMENTAL FIRE
+    if = {
+        limit = { scope:caster.var:current_spell_name = flag:cauterize_wound }
+        add = wc_ai_cauterize_wound_bonus
+    }
     ## ELEMENTAL WATER
     ## ELEMENTAL EARTH
     ## ELEMENTAL AIR
+}
+
+ai_spell_target_character_modifier_value = {
+    save_temporary_scope_as = wc_scored_spell_target
+    value = 0
+    if = {
+        # Mandatory self targets bypass preferences and the repeat penalty.
+        limit = {
+            this = scope:caster
+            spell_target_is_only_self_trigger = { SPELL = scope:caster.var:current_spell_name }
+        }
+        add = wc_ai_spell_specific_target_score
+    }
+    else = {
+        # Only player candidates need a subtotal. Evaluate each candidate once.
+        if = {
+            limit = {
+                is_ai = no
+                save_temporary_scope_value_as = { name = wc_ai_player_target_score value = wc_ai_spell_target_preference }
+            }
+            add = scope:wc_ai_player_target_score
+            if = {
+                limit = { scope:wc_ai_player_target_score > 0 }
+                multiply = @wc_ai_player_target_weight_mult
+            }
+        }
+        else = {
+            add = wc_ai_spell_target_preference
+        }
+
+        if = {
+            limit = { scope:caster.var:last_casted_character ?= this }
+            subtract = 1000
+        }
+    }
+
+    # For title and army spells, score competition on the concrete target instead.
+    if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_target_type = flag:character
+                scope:caster.var:current_target_type = flag:character_list
+            }
+        }
+        subtract = wc_ai_spell_competition_penalty
+    }
+}
+# Scope is a potential target. Use their opinion of the beneficiary.
+wc_ai_seduction_score = {
+    value = 0
+    if = {
+        limit = { scope:wc_seduction_master.liege ?= this }
+        add = 100
+    }
+    if = {
+        limit = { is_powerful_vassal_of = scope:wc_seduction_master }
+        add = 75
+    }
+    if = {
+        limit = { is_councillor_of = scope:wc_seduction_master }
+        add = 50
+    }
+    if = {
+        limit = { has_relation_rival = scope:wc_seduction_master }
+        add = 50
+    }
+    if = {
+        limit = { opinion = { target = scope:wc_seduction_master value < 0 } }
+        subtract = "opinion(scope:wc_seduction_master)"
+    }
+    else_if = {
+        limit = { opinion = { target = scope:wc_seduction_master value >= 100 } }
+        subtract = 100
+    }
+    subtract = wc_ai_spell_competition_penalty
+}
+
+# One penalty per other living caster, even if several of their spells share
+# the same dispel cooldown. Seduction keeps its existing list for old saves.
+wc_ai_spell_competition_penalty = {
+    value = 0
+    if = {
+        limit = { scope:caster.var:current_spell_name = flag:seduction }
+        every_in_list = {
+            variable = wc_seduction_casters
+            limit = {
+                this != scope:caster
+                is_alive = yes
+                var:seduction_recipient ?= prev
+                is_casting_spell_trigger = { SPELL = flag:seduction }
+            }
+            add = 100
+        }
+    }
+    else_if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_spell_name = flag:raise_dead
+                scope:caster.var:current_spell_name = flag:supreme_raise_dead
+            }
+        }
+        every_in_global_list = {
+            variable = wc_resurrection_casters
+            limit = {
+                this != scope:caster
+                is_alive = yes
+                OR = {
+                    AND = {
+                        is_casting_spell_trigger = { SPELL = flag:raise_dead }
+                        var:raise_dead_recipient ?= prev
+                    }
+                    AND = {
+                        is_casting_spell_trigger = { SPELL = flag:supreme_raise_dead }
+                        var:supreme_raise_dead_recipient ?= prev
+                    }
+                }
+            }
+            add = 100
+        }
+    }
+    else_if = {
+        limit = {
+            trigger_if = {
+                limit = {
+                    OR = {
+                        scope:caster.var:current_target_type = flag:character
+                        scope:caster.var:current_target_type = flag:character_list
+                    }
+                }
+                is_alive = yes
+            }
+            has_variable_list = wc_incoming_casters
+        }
+        every_in_list = {
+            variable = wc_incoming_casters
+            limit = {
+                this != scope:caster
+                is_alive = yes
+                prev = { save_temporary_scope_as = wc_competition_target }
+                wc_casting_at_candidate_trigger = { COMPETING = yes }
+            }
+            add = 100
+        }
+    }
+}
+
+# Title scope. Consecration uses the actual caster to determine its effect
+# (cast_consecration_effect), while strategic value belongs to the requester.
+wc_ai_territory_side_value = {
+    value = 0
+    if = {
+        limit = {
+            OR = {
+                scope:caster = { has_variable = spell_is_helpful }
+                scope:caster.var:current_spell_name = flag:blessed_bastion
+                AND = {
+                    scope:caster.var:current_spell_name = flag:consecration
+                    OR = {
+                        holder = scope:caster
+                        holder.liege ?= scope:caster
+                        holder.top_liege ?= scope:caster
+                    }
+                }
+            }
+        }
+        if = {
+            limit = { holder = { wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_territory_side } } }
+            add = 30
+        }
+    }
+    else_if = {
+        limit = {
+            OR = {
+                scope:caster = { has_variable = spell_is_harmful }
+                scope:caster.var:current_spell_name = flag:consecration
+            }
+        }
+        if = {
+            limit = { holder = { wc_ai_territory_friendly_trigger = yes } }
+            # Duchies count friendly fire county by county below.
+            if = {
+                limit = { tier < tier_duchy }
+                subtract = 30
+            }
+        }
+        else_if = {
+            limit = { holder = { wc_ai_territory_enemy_trigger = yes } }
+            add = 30
+        }
+    }
+}
+
+# Capital and personal-domain bonuses apply once per title. In a split duchy,
+# count prosperity only from relevant counties and penalize all friendly hits.
+wc_ai_territory_value = {
+    value = wc_ai_territory_side_value
+    if = {
+        limit = { holder = scope:wc_ai_title_owner }
+        add = 20
+    }
+    if = {
+        limit = { tier = tier_barony }
+        if = {
+            limit = { scope:wc_ai_title_owner.capital_barony ?= this }
+            add = 30
+        }
+        add = county.prosperity_level
+    }
+    else_if = {
+        limit = { tier = tier_county }
+        if = {
+            limit = { scope:wc_ai_title_owner.capital_county ?= this }
+            add = 30
+        }
+        add = prosperity_level
+    }
+    else_if = {
+        limit = { tier = tier_duchy }
+        if = {
+            limit = { scope:wc_ai_title_owner.capital_county.duchy ?= this }
+            add = 30
+            if = {
+                limit = { scope:caster.var:current_spell_name = flag:blessed_bastion }
+                add = 50
+            }
+        }
+        if = {
+            limit = {
+                scope:caster.var:current_spell_name = flag:blessed_bastion
+                any_de_jure_county = {
+                    exists = holder
+                    holder = { wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_title_owner } }
+                    any_county_province = {
+                        any_army_in_location = {
+                            is_army_in_siege = yes
+                            army_owner = { is_at_war_with = scope:wc_ai_title_owner }
+                        }
+                    }
+                }
+            }
+            add = 100
+        }
+        every_de_jure_county = {
+            limit = { exists = holder }
+            if = {
+                limit = {
+                    scope:caster = { has_variable = spell_is_harmful }
+                    holder = { wc_ai_territory_friendly_trigger = yes }
+                }
+                subtract = 30
+            }
+            else_if = {
+                limit = { holder = { wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_title_owner } } }
+                add = 10
+                add = prosperity_level
+            }
+        }
+    }
+}
+
+# Map the minimum accepted score of -25 to a positive weight.
+wc_ai_concrete_target_weight = {
+    value = scope:wc_ai_owner_score
+    add = wc_ai_territory_value
+    subtract = wc_ai_spell_competition_penalty
+    add = 26
+    min = 0
+}
+
+# Army scope. One point per 25 soldiers up to 2,500 men, plus tactical
+# bonuses. Apply the existing per-caster competition penalty to this stack.
+wc_ai_spell_army_score = {
+    value = army_size
+    divide = 25
+    max = 100
+    if = {
+        limit = { army_owner = { is_at_war_with = scope:wc_ai_army_side } }
+        add = army_owner.wc_ai_spell_power_adjustment
+    }
+    else_if = {
+        limit = {
+            OR = {
+                scope:caster.commanding_army ?= this
+                scope:caster.knight_army ?= this
+            }
+        }
+        add = 35
+    }
+    if = {
+        limit = { is_army_in_combat = yes }
+        add = 75
+    }
+    if = {
+        limit = { exists = scope:caster.location }
+        if = {
+            limit = { location = scope:caster.location }
+            add = 60
+        }
+        else_if = {
+            limit = { "location.squared_distance(scope:caster.location)" <= squared_distance_small }
+            add = 40
+        }
+        else_if = {
+            limit = { "location.squared_distance(scope:caster.location)" <= squared_distance_medium }
+            add = 20
+        }
+    }
+    subtract = wc_ai_spell_competition_penalty
+}
+
+# Mind Blast neutralizes leverage over the actual caster, regardless of military power.
+wc_ai_mind_blast_score = {
+    value = 0
+    save_temporary_scope_as = wc_mind_blast_holder
+    if = {
+        limit = { has_strong_hook = scope:caster }
+        add = 200
+    }
+    else_if = {
+        limit = { has_weak_hook = scope:caster }
+        add = 100
+    }
+    if = {
+        limit = {
+            scope:caster = {
+                any_secret = {
+                    wc_mind_blast_secret_trigger = { HOLDER = scope:wc_mind_blast_holder CASTER = scope:caster }
+                }
+            }
+        }
+        add = 100
+    }
+    if = {
+        limit = { has_relation_rival = scope:caster }
+        add = 50
+    }
+    if = {
+        limit = {
+            OR = {
+                has_relation_best_friend = scope:caster
+                has_relation_lover = scope:caster
+            }
+        }
+        subtract = 50
+    }
+    else_if = {
+        limit = { has_relation_friend = scope:caster }
+        subtract = 25
+    }
+    add = {
+        value = "scope:caster.opinion(scope:wc_mind_blast_holder)"
+        multiply = -0.5
+    }
+}
+
+# Prisoner scope. Use the protected ruler's opinion and legal grounds.
+wc_ai_crimson_binding_score = {
+    save_temporary_scope_as = wc_binding_candidate
+    value = "scope:initiator.opinion(scope:wc_binding_candidate)"
+    multiply = -1
+    if = {
+        limit = { has_relation_nemesis = scope:initiator }
+        add = 150
+    }
+    else_if = {
+        limit = { has_relation_rival = scope:initiator }
+        add = 100
+    }
+    if = {
+        limit = { scope:initiator = { has_execute_reason = scope:wc_binding_candidate } }
+        add = 75
+    }
+    if = {
+        limit = { is_close_family_of = scope:initiator }
+        subtract = 150
+    }
+    if = {
+        limit = {
+            OR = {
+                has_relation_friend = scope:initiator
+                has_relation_best_friend = scope:initiator
+            }
+        }
+        subtract = 150
+    }
+    if = {
+        limit = {
+            OR = {
+                has_relation_lover = scope:initiator
+                has_relation_soulmate = scope:initiator
+            }
+        }
+        subtract = 200
+    }
+}
+
+# Province scope. A positive deficit is the number of additional soldiers
+# required to match the enemy at this potential portal destination.
+wc_ai_portal_landing_deficit = {
+    value = 0
+    every_army_in_location = {
+        if = {
+            limit = { army_owner = { is_at_war_with = scope:wc_ai_army_side } }
+            add = army_size
+        }
+        else_if = {
+            limit = {
+                OR = {
+                    army_owner = scope:wc_ai_army_side
+                    army_owner = { any_war_ally = { this = scope:wc_ai_army_side } }
+                }
+            }
+            subtract = army_size
+        }
+        else_if = {
+            limit = { is_army_in_combat = yes }
+            add = army_size
+        }
+    }
 }
