@@ -2,16 +2,22 @@
 ai_will_cast_modifier = { # What reasons do I have to cast right now?
     ### MAGIC MODIFIERS ###
     modifier = { # Has some buff promoting casting
-		any_spell_modifier_trigger = { OPERATOR = OR TRIGGER = has_positive_spell_modifier }
+		any_positive_spell_modifier_trigger = { OPERATOR = OR TRIGGER = has_positive_spell_modifier }
 		add = 25
 	}
     modifier = { # The more powerful will cast often
-        wc_mp_value >= 5
-		add = {
-			value = wc_mp_value
-			multiply = 1.5
-		}
-	}
+        add = {
+            value = 0
+            if = {
+                limit = {
+                    save_temporary_scope_value_as = { name = wc_ai_mp value = wc_mp_value }
+                    scope:wc_ai_mp >= 5
+                }
+                add = scope:wc_ai_mp
+                multiply = 1.5
+            }
+        }
+    }
     modifier = { # I have opps
 		AND = {
             OR = {
@@ -22,13 +28,33 @@ ai_will_cast_modifier = { # What reasons do I have to cast right now?
         }
 		add = 25
 	}
-    modifier = { # I have homies <3
-		AND = {
-            has_any_positive_relation_trigger = yes
-            any_known_spell_trigger = { TRIGGER = spell_is_helpful_trigger } 
+    # A helpful spell can earn the relationship bonus and always rules out the ailment penalty.
+    modifier = {
+        add = {
+            value = 0
+            if = {
+                limit = { has_any_positive_relation_trigger = yes }
+                if = {
+                    limit = { any_known_spell_trigger = { TRIGGER = spell_is_helpful_trigger } }
+                    add = 25
+                }
+                else_if = {
+                    limit = {
+                        wc_ai_has_casting_ailment_trigger = yes
+                        NOT = { any_known_spell_trigger = { TRIGGER = spell_is_dispel_type_trigger } }
+                    }
+                    subtract = 50
+                }
+            }
+            else_if = {
+                limit = {
+                    wc_ai_has_casting_ailment_trigger = yes
+                    NOT = { any_known_spell_trigger = { TRIGGER = wc_ai_helpful_or_dispel_spell_trigger } }
+                }
+                subtract = 50
+            }
         }
-		add = 25
-	}
+    }
     modifier = {
         has_character_modifier = important_lore_character
         add = 50
@@ -62,39 +88,34 @@ ai_will_cast_modifier = { # What reasons do I have to cast right now?
     # Won't cast
     ### MAGIC MODIFIERS ###
     modifier = { # Has some debuff against casting
-		any_spell_modifier_trigger = { OPERATOR = OR TRIGGER = has_negative_spell_modifier }
+		any_negative_spell_modifier_trigger = { OPERATOR = OR TRIGGER = has_negative_spell_modifier }
 		add = -50
 	}
-    modifier = { # The lower mana percent you have, the less likely you are to cast a spell
-        trigger = {
-            exists = var:wc_current_mana_variable
+    modifier = { # Keep the 30% threshold and missing fraction on the same maximum.
+        add = {
+            value = 0
+            if = {
+                limit = {
+                    exists = var:wc_current_mana_variable
+                    save_temporary_scope_value_as = { name = wc_ai_max_mana value = wc_max_mana_value }
+                    var:wc_current_mana_variable <= { value = scope:wc_ai_max_mana multiply = 0.3 }
+                }
+                add = 1
+                if = {
+                    limit = { scope:wc_ai_max_mana > 0 }
+                    subtract = {
+                        value = var:wc_current_mana_variable
+                        divide = scope:wc_ai_max_mana
+                        min = 0
+                    }
+                }
+                min = 0
+                multiply = -100
+            }
         }
-		var:wc_current_mana_variable <= wc_thirty_percent_of_max_mana_value
-		add = {
-			value = 0
-			add = wc_current_mana_percent_missing_value
-			multiply = -100
-		}
-	}
+    }
 
     ### HEALTH ###      
-    modifier = { # They're injured and cant buff themselves
-		AND = {
-            OR = {
-                target_has_magic_illness_trigger = yes 
-                target_has_illness_trigger = yes
-                target_has_magic_injury_trigger = yes
-                target_has_injury_trigger = yes
-                target_has_poison_trigger = yes 
-                target_has_curse_trigger = yes
-            }
-            NOR = { 
-                any_known_spell_trigger = { TRIGGER = spell_is_dispel_type_trigger } 
-                any_known_spell_trigger = { TRIGGER = spell_is_helpful_trigger } 
-            }
-        }
-		add = -50
-	}
     modifier = {
         is_healthy = no
         add = -50
@@ -515,9 +536,28 @@ ai_spell_modifier = { # Which spell should I pick?
     ## LIFE
     modifier = {
         trigger = {
+            $SPELL$ = flag:ironbark
+            $CASTER$ = {
+                has_trait = bear_form
+                wc_ai_selecting_cast_trigger = yes
+            }
+        }
+        add = {
+            value = 25
+            if = {
+                limit = {
+                    exists = scope:wc_ai_army_side
+                    scope:wc_ai_army_side = { is_at_war = yes }
+                }
+                add = 50
+            }
+        }
+    }
+    modifier = {
+        trigger = {
             $SPELL$ = flag:hotw         
         }
-        $CASTER$ = { any_in_list = { variable = spells_cd count >= 2 } }
+        $CASTER$ = { wc_has_active_cooldowns_trigger = { COUNT = 2 } }
         add = 20
     }
     modifier = {
@@ -527,7 +567,22 @@ ai_spell_modifier = { # Which spell should I pick?
         $CASTER$ = { any_knight = { count >= 2 } }
         add = 20
     }
-    ## DEATH 
+    ## DEATH
+    modifier = {
+        trigger = { $SPELL$ = flag:crimson_binding }
+        scope:initiator = { health <= poor_health }
+        add = 100
+    }
+    modifier = {
+        trigger = { $SPELL$ = flag:crimson_binding }
+        scope:initiator = { is_at_war = yes }
+        add = 50
+    }
+    modifier = {
+        trigger = { $SPELL$ = flag:crimson_binding }
+        scope:initiator = { exists = commanding_army }
+        add = 50
+    }
     modifier = {
         trigger = {
             $SPELL$ = flag:give_disease         
@@ -543,6 +598,11 @@ ai_spell_modifier = { # Which spell should I pick?
         add = 25
     }
     ## LIGHT
+    modifier = {
+        trigger = { $SPELL$ = flag:blessed_bastion }
+        scope:initiator = { any_character_war = { is_defender = prev } }
+        add = 100
+    }
     modifier = {
         trigger = {
             $SPELL$ = flag:salvation
@@ -563,6 +623,34 @@ ai_spell_modifier = { # Which spell should I pick?
     ## ELEMENTAL EARTH
     ## ELEMENTAL AIR
     # Should choose defensive spells if they have a debuff or harmful spells casted on them recently
+}
+
+# After situational bonuses: n_school / (n_school + known_in_school * n_spell).
+# Use the actual caster and leave uncast spells at full weight.
+wc_ai_spell_diversity_modifier = {
+    modifier = {
+        trigger = { scope:caster = { wc_ai_selecting_cast_trigger = yes } }
+        factor = {
+            value = 1
+            if = {
+                limit = {
+                    scope:caster = {
+                        has_variable = $CLASS$_cast_count
+                        var:$CLASS$_cast_count > 0
+                        has_variable = wc_known_$CLASS$_spell_count
+                        var:wc_known_$CLASS$_spell_count > 0
+                    }
+                    execute_scoped_spell_trigger = { SPELL = this TRIGGER = wc_ai_read_spell_cast_count_trigger }
+                }
+                value = scope:caster.var:$CLASS$_cast_count
+                divide = {
+                    value = scope:caster.var:wc_known_$CLASS$_spell_count
+                    multiply = scope:wc_ai_spell_cast_count
+                    add = scope:caster.var:$CLASS$_cast_count
+                }
+            }
+        }
+    }
 }
 
 # not used

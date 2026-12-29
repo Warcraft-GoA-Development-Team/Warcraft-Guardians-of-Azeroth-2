@@ -1,0 +1,135 @@
+﻿# A single global clock. Keep it independent of title holders and character deaths.
+# Start before the lobby so delayed casts do not inherit the lobby's pool_characters list.
+on_game_start = {
+    on_actions = { wc_start_spellcaster_clock }
+}
+
+wc_start_spellcaster_clock = {
+    trigger = { NOT = { has_global_variable = wc_spellcaster_clock_started } }
+    effect = {
+        set_global_variable = wc_spellcaster_clock_started
+        trigger_event = { on_action = wc_initialize_spellcasters days = 7 }
+    }
+}
+
+# Saves predating the clock keep their one-day delay on the first yearly pulse.
+yearly_global_pulse = {
+    on_actions = { wc_bootstrap_legacy_spellcasters wc_prune_spellcaster_registry }
+}
+
+wc_bootstrap_legacy_spellcasters = {
+    trigger = { NOT = { has_global_variable = wc_spellcaster_clock_started } }
+    effect = {
+        set_global_variable = wc_spellcaster_clock_started
+        trigger_event = { on_action = wc_initialize_spellcasters days = 1 }
+    }
+}
+
+# Build the registry before the first roll, both on the same day.
+wc_initialize_spellcasters = {
+    effect = {
+        if = {
+            limit = { NOT = { has_global_variable = wc_spellcaster_registry_initialized } }
+            if = {
+                limit = { has_global_variable_list = wc_spellcasters }
+                clear_global_variable_list = wc_spellcasters
+            }
+            every_living_character = {
+                limit = { wc_spellcaster_eligible_trigger = yes }
+                wc_rebuild_repertoire_effect = { VERIFY_TOTAL = yes }
+                add_to_global_variable_list = { name = wc_spellcasters target = this }
+            }
+            set_global_variable = wc_spellcaster_registry_initialized
+        }
+        trigger_event = { on_action = wc_monthly_spellcasters }
+    }
+}
+
+# Only remove stale entries. Never rebuild a populated or empty registry on a pulse.
+wc_prune_spellcaster_registry = {
+    trigger = { has_global_variable_list = wc_spellcasters }
+    effect = {
+        every_in_global_list = {
+            variable = wc_spellcasters
+            limit = { wc_spellcaster_eligible_trigger = no }
+            add_to_temporary_list = wc_stale_spellcasters
+        }
+        every_in_list = {
+            list = wc_stale_spellcasters
+            wc_unregister_spellcaster_effect = yes
+        }
+    }
+}
+
+# Most generated characters have no book. Later grants run the normal learn effect.
+on_character_created = {
+    on_actions = { wc_register_created_spellcaster }
+}
+
+wc_register_created_spellcaster = {
+    # Some event characters die in after_creation, before this on_action runs.
+    trigger = {
+        is_alive = yes
+        has_variable_list = known_spells
+    }
+    effect = {
+        wc_rebuild_repertoire_effect = { VERIFY_TOTAL = yes }
+        wc_refresh_spellcaster_effect = yes
+    }
+}
+
+wc_monthly_spellcasters = {
+    effect = {
+        trigger_event = { on_action = wc_monthly_spellcasters months = 1 }
+        every_in_global_list = {
+            variable = wc_spellcasters
+            limit = { wc_ai_mage_ready_trigger = yes }
+            # Only roll willingness here. Distribute school, spell and target selection.
+            random = {
+                chance = 25
+                ai_will_cast_modifier = yes
+                if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_queue_effect = yes }
+                trigger_event = { on_action = wc_ai_scheduled_cast days = { 1 28 } }
+            }
+        }
+        if = {
+            limit = { wc_ai_tracing_trigger = yes }
+            if = { limit = { has_global_variable = wc_ai_trace_queued }
+                save_scope_value_as = { name = wc_trace_count value = global_var:wc_ai_trace_queued }
+            }
+            wc_ai_trace_record_effect = { RESULT = pulse }
+        }
+    }
+}
+
+wc_ai_scheduled_cast = {
+    effect = {
+        if = {
+            limit = { wc_ai_mage_ready_trigger = yes }
+            # Check employment on the day of the attempt, not when it was queued.
+            if = { limit = { wc_ai_tracing_trigger = yes } save_scope_value_as = { name = wc_trace_entry value = flag:primary } }
+            if = {
+                limit = { wc_ai_has_spell_order_trigger = yes }
+                wc_start_ai_spell_attempt_effect = { INITIATOR = employer CASTER = this MODE = ai_order }
+            }
+            else = { select_spell_class_ai_effect = yes }
+            if = {
+                limit = { debug_only = yes }
+                wc_increment_ai_spell_stage_effect = { STAGE = 1 }
+            }
+            # Preserve the old ruler's bonus roll without visiting courtiers again.
+            if = {
+                limit = { is_ruler = yes NOT = { scope:wc_cast_mode = flag:ai_order } }
+                random_list = {
+                    10 = { }
+                    1 = {
+                        if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCAI queue bonus"
+                            save_scope_value_as = { name = wc_trace_entry value = flag:bonus } }
+                        trigger_event = { on_action = wc_ai_subsequent_cast_on_action days = { 5 30 } }
+                    }
+                }
+            }
+        }
+        else_if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCAI skip primary" }
+    }
+}
