@@ -9,7 +9,7 @@
                 var:current_spell_class = flag:elemental_earth
             }
             exists = var:last_elemental_type
-            is_ai = no
+            wc_automated_spell_trigger = no
         }
         set_variable = {
             name = elemental_type
@@ -18,7 +18,7 @@
     }
     if = {
         limit = {
-            is_ai = yes
+            wc_automated_spell_trigger = yes
         }
         random_list = {
             10 = {
@@ -47,155 +47,204 @@
     }
 }
 
+# Only a new personal initiative rolls an executor. Orders and retries already have one.
 select_spell_class_ai_effect = { # Stage 3
-
-    save_scope_as = ai_caster
-
-    if = { # Decide to change the caster now!
+    save_scope_as = initiator
+    if = {
         limit = {
             OR = {
                 has_summoned_demon_trigger = yes
                 has_subjugated_trigger = yes
             }
+            wc_ai_special_spell_mode_trigger = no
         }
-
         random_list = {
-            10 = { # Keep as root   
-                save_scope_as = real_caster
+            10 = {
+                wc_start_ai_spell_attempt_effect = { INITIATOR = this CASTER = this MODE = ai_personal }
             }
             10 = {
                 trigger = {
-                    any_relation = {
-                        type = summoned
-                        is_any_spell_castable_trigger = yes
-                    }
-                    NOR = { 
-                        wc_convoke_active_trigger = yes
-                        spell_hack_activated_trigger = yes
-                    }
+                    any_relation = { type = summoned wc_ai_delegate_available_trigger = { BASIS = flag:summoned } }
                 }
                 random_relation = {
                     type = summoned
-                    save_scope_as = real_caster
+                    limit = { wc_ai_delegate_available_trigger = { BASIS = flag:summoned } }
+                    wc_start_ai_spell_attempt_effect = { INITIATOR = scope:initiator CASTER = this MODE = ai_summon }
                 }
             }
             10 = {
                 trigger = {
-                    any_relation = {
-                        type = thrall
-                        is_any_spell_castable_trigger = yes
-                    }
-                    NOR = { 
-                        wc_convoke_active_trigger = yes
-                        spell_hack_activated_trigger = yes
-                    }
+                    any_relation = { type = thrall wc_ai_delegate_available_trigger = { BASIS = flag:thrall } }
                 }
                 random_relation = {
                     type = thrall
-                    save_scope_as = real_caster
-                }
-            }
-        }
-    }
-
-    if = { # Ryalois: Pulled these conditions out into a separate random_list in case these were supposed to to something in the future and evaluating them only once would improve performance
-        limit = {
-            always = no # Ryalois: I don't think this really does anything with current implementation as even if a class got picked here it would still fail the check when picking a spell in the next step
-            OR = {
-                wc_convoke_active_trigger = yes
-                spell_hack_activated_trigger = yes
-            }
-        }
-
-        random_list = {
-            # Life
-            10 = {
-                ai_spell_class_modifier = { CLASS = life }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:life
-                }
-            }
-            # Death
-            10 = {
-                ai_spell_class_modifier = { CLASS = death }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:death
-                }
-            }
-            # Disorder
-            10 = {
-                ai_spell_class_modifier = { CLASS = disorder }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:disorder
-                }
-            }
-            # Order
-            10 = {
-                ai_spell_class_modifier = { CLASS = order }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:order
-                }
-            }
-            # Light
-            10 = {
-                ai_spell_class_modifier = { CLASS = light }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:light
-                }
-            }
-            # Shadow
-            10 = {
-                ai_spell_class_modifier = { CLASS = shadow }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:shadow
-                }
-            }
-            # Elemental F
-            10 = {
-                ai_spell_class_modifier = { CLASS = elemental_fire }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:elemental_fire
-                }
-            }
-            # Elemental A
-            10 = {
-                ai_spell_class_modifier = { CLASS = elemental_air }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:elemental_air
-                }
-            }
-            # Elemental E 
-            10 = {
-                ai_spell_class_modifier = { CLASS = elemental_earth }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:elemental_earth
-                }
-            }
-            # Elemental W
-            10 = {
-                ai_spell_class_modifier = { CLASS = elemental_water }
-                set_variable = {
-                    name = current_spell_class
-                    value = flag:elemental_water
+                    limit = { wc_ai_delegate_available_trigger = { BASIS = flag:thrall } }
+                    wc_start_ai_spell_attempt_effect = { INITIATOR = scope:initiator CASTER = this MODE = ai_thrall }
                 }
             }
         }
     }
     else = {
-        random_list = { # Ryalois: There were checks here for whether the given caster is a caster of a class, but checking whether they have spells available already does that and they would fail the now deleted spell availability check in the next step anyway
+        wc_start_ai_spell_attempt_effect = { INITIATOR = this CASTER = this MODE = ai_personal }
+    }
+}
+
+wc_start_ai_spell_attempt_effect = {
+    wc_set_spell_roles_effect = { INITIATOR = $INITIATOR$ CASTER = $CASTER$ CONTROLLER = $CASTER$ MODE = $MODE$ }
+    # Re-root on the executor for spellbook and target triggers.
+    scope:caster = { trigger_event = { on_action = wc_ai_cast_as_caster } }
+}
+
+# Called once on the admitted executor. Keep the saved initiator and controller intact.
+wc_ai_prepare_spell_context_effect = {
+    # A delegate or delayed attempt can reach us without a registry entry.
+    if = {
+        limit = {
+            wc_ai_special_spell_mode_trigger = no
+            NOT = { is_target_in_global_variable_list = { name = wc_spellcasters target = this } }
+        }
+        wc_register_spellcaster_effect = yes
+    }
+    wc_ai_resolve_army_side_effect = yes
+    # The spellbook and shared spell effects still read these aliases.
+    save_scope_as = real_caster
+    set_variable = { name = real_caster value = this }
+    remove_variable = current_raise_dead_type
+    remove_variable = current_spell_name
+    remove_variable = current_spell_class
+}
+
+# Special modes use global spell lists without a redraw. Keep their existing filters.
+wc_ai_prepare_special_spell_targets_effect = {
+    if = {
+        limit = {
+            wc_convoke_active_trigger = yes
+            wc_ai_selecting_cast_trigger = yes
+            wc_can_select_named_spell_trigger = { SPELL = cauterize_wound }
+        }
+        wc_ai_prepare_cauterize_targets_effect = yes
+    }
+    if = {
+        limit = {
+            OR = {
+                is_known_spell_trigger = { SPELL = flag:mind_blast }
+                wc_convoke_active_trigger = yes
+            }
+            spell_hack_activated_trigger = no
+            wc_can_select_named_spell_trigger = { SPELL = mind_blast }
+        }
+        wc_ai_prepare_mind_blast_effect = yes
+    }
+}
+
+# Stay in the same execution context as the rolls. The caster owns known_spells.
+wc_ai_build_spell_candidates_effect = {
+    # Price the base rank before either the rank or the elemental path is drawn.
+    remove_variable = current_spell_rank
+    remove_variable = elemental_type
+    # Free spells remain available even if a previous cast put the mage below zero.
+    save_temporary_scope_value_as = { name = wc_ai_mana_budget value = { value = var:wc_current_mana_variable min = 0 } }
+    every_in_list = {
+        variable = known_spells
+        limit = { wc_ai_spell_requirements_trigger = yes }
+        wc_classify_ai_spell_effect = yes
+    }
+    clear_saved_scope = wc_ai_mana_budget
+}
+
+# A single event chain can reach another attempt before its temporary lists expire.
+wc_ai_clear_spell_candidates_effect = {
+    every_in_list = { list = possible_order_spells remove_from_list = possible_order_spells }
+    every_in_list = { list = possible_disorder_spells remove_from_list = possible_disorder_spells }
+    every_in_list = { list = possible_light_spells remove_from_list = possible_light_spells }
+    every_in_list = { list = possible_shadow_spells remove_from_list = possible_shadow_spells }
+    every_in_list = { list = possible_death_spells remove_from_list = possible_death_spells }
+    every_in_list = { list = possible_life_spells remove_from_list = possible_life_spells }
+    every_in_list = { list = possible_elemental_fire_spells remove_from_list = possible_elemental_fire_spells }
+    every_in_list = { list = possible_elemental_water_spells remove_from_list = possible_elemental_water_spells }
+    every_in_list = { list = possible_elemental_earth_spells remove_from_list = possible_elemental_earth_spells }
+    every_in_list = { list = possible_elemental_air_spells remove_from_list = possible_elemental_air_spells }
+    clear_saved_scope = wc_ai_candidates_for
+}
+
+wc_run_ai_spell_attempt_effect = {
+    wc_ai_prepare_spell_context_effect = yes
+    if = {
+        limit = { wc_ai_special_spell_mode_trigger = no }
+        wc_ai_build_spell_candidates_effect = yes
+    }
+    else = { wc_ai_prepare_special_spell_targets_effect = yes }
+    wc_ai_roll_spell_effect = yes
+    if = {
+        # A failed target search and an unaffordable rank share a single redraw.
+        limit = { OR = { exists = scope:wc_ai_unaffordable exists = scope:wc_ai_no_target } }
+        # The draw already removed the spell. Never roll an empty pool or rebuild known_spells.
+        if = {
+            limit = {
+                OR = {
+                    any_in_list = { list = possible_life_spells count >= 1 }
+                    any_in_list = { list = possible_death_spells count >= 1 }
+                    any_in_list = { list = possible_disorder_spells count >= 1 }
+                    any_in_list = { list = possible_order_spells count >= 1 }
+                    any_in_list = { list = possible_light_spells count >= 1 }
+                    any_in_list = { list = possible_shadow_spells count >= 1 }
+                    any_in_list = { list = possible_elemental_fire_spells count >= 1 }
+                    any_in_list = { list = possible_elemental_air_spells count >= 1 }
+                    any_in_list = { list = possible_elemental_earth_spells count >= 1 }
+                    any_in_list = { list = possible_elemental_water_spells count >= 1 }
+                }
+            }
+            clear_saved_scope = wc_ai_unaffordable
+            clear_saved_scope = wc_ai_no_target
+            if = {
+                limit = { wc_ai_tracing_trigger = yes }
+                clear_saved_scope = wc_trace_rank
+                clear_saved_scope = wc_trace_cost
+                clear_saved_scope = wc_trace_type
+            }
+            clear_saved_scope = cur_spell
+            remove_variable = current_spell_class
+            remove_variable = current_spell_name
+            remove_variable = current_spell_rank
+            remove_variable = current_spell_mana_cost
+            remove_variable = current_target_type
+            remove_variable = elemental_type
+            wc_ai_roll_spell_effect = yes
+        }
+        if = {
+            limit = { exists = scope:wc_ai_unaffordable }
+            if = {
+                limit = { wc_ai_tracing_trigger = yes }
+                wc_ai_trace_selection_effect = yes
+                wc_ai_trace_record_effect = { RESULT = f_mana }
+            }
+            clear_saved_scope = wc_ai_unaffordable
+        }
+        else_if = {
+            limit = { exists = scope:wc_ai_no_target }
+            if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_target } }
+            clear_saved_scope = wc_ai_no_target
+        }
+    }
+    if = {
+        limit = { exists = scope:wc_ai_candidates_for }
+        wc_ai_clear_spell_candidates_effect = yes
+    }
+    # Also clear an abandoned selection (no school, rank or legal target).
+    remove_variable = current_secondary_interaction
+    remove_variable = current_secondary_interaction_target
+    remove_magic_variables = yes
+}
+
+wc_ai_roll_spell_effect = {
+    if = {
+        # No ordinary candidates means there is no school to roll.
+        limit = { OR = { scope:wc_ai_candidates_for ?= this wc_ai_special_spell_mode_trigger = yes } }
+        random_list = {
             # Life
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = life }
+                    wc_ai_spell_class_available_trigger = { CLASS = life GLOBAL_LIST = life_spells }
                 }
                 ai_spell_class_modifier = { CLASS = life }
                 set_variable = {
@@ -206,7 +255,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Death
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = death }
+                    wc_ai_spell_class_available_trigger = { CLASS = death GLOBAL_LIST = death_spells }
                 }
                 ai_spell_class_modifier = { CLASS = death }
                 set_variable = {
@@ -217,7 +266,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Disorder
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = disorder }
+                    wc_ai_spell_class_available_trigger = { CLASS = disorder GLOBAL_LIST = disorder_spells }
                 }
                 ai_spell_class_modifier = { CLASS = disorder }
                 set_variable = {
@@ -228,7 +277,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Order
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = Order }
+                    wc_ai_spell_class_available_trigger = { CLASS = order GLOBAL_LIST = Order_spells }
                 }
                 ai_spell_class_modifier = { CLASS = order }
                 set_variable = {
@@ -239,7 +288,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Light
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = light }
+                    wc_ai_spell_class_available_trigger = { CLASS = light GLOBAL_LIST = light_spells }
                 }
                 ai_spell_class_modifier = { CLASS = light }
                 set_variable = {
@@ -250,7 +299,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Shadow
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = shadow }
+                    wc_ai_spell_class_available_trigger = { CLASS = shadow GLOBAL_LIST = shadow_spells }
                 }
                 ai_spell_class_modifier = { CLASS = shadow }
                 set_variable = {
@@ -261,7 +310,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Elemental F
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = elemental_fire }
+                    wc_ai_spell_class_available_trigger = { CLASS = elemental_fire GLOBAL_LIST = elemental_fire_spells }
                 }
                 ai_spell_class_modifier = { CLASS = elemental_fire }
                 set_variable = {
@@ -272,7 +321,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Elemental A
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = elemental_air }
+                    wc_ai_spell_class_available_trigger = { CLASS = elemental_air GLOBAL_LIST = elemental_air_spells }
                 }
                 ai_spell_class_modifier = { CLASS = elemental_air }
                 set_variable = {
@@ -283,7 +332,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Elemental E 
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = elemental_earth }
+                    wc_ai_spell_class_available_trigger = { CLASS = elemental_earth GLOBAL_LIST = elemental_earth_spells }
                 }
                 ai_spell_class_modifier = { CLASS = elemental_earth }
                 set_variable = {
@@ -294,7 +343,7 @@ select_spell_class_ai_effect = { # Stage 3
             # Elemental W
             10 = {
                 trigger = {
-                    can_select_any_spell_in_class_trigger = { CLASS = elemental_water }
+                    wc_ai_spell_class_available_trigger = { CLASS = elemental_water GLOBAL_LIST = elemental_water_spells }
                 }
                 ai_spell_class_modifier = { CLASS = elemental_water }
                 set_variable = {
@@ -315,21 +364,59 @@ select_spell_class_ai_effect = { # Stage 3
             limit = {
                 debug_only = yes
             }
-            change_global_variable = {
-                name = ai_spells_pre_cast_stage_3
-                add = 1
-            }
+            wc_increment_ai_spell_stage_effect = { STAGE = 3 }
         }
         select_spell_ai_effect = yes
     }
+    else_if = {
+        limit = { wc_ai_tracing_trigger = yes }
+        # A school had candidates but no school was drawn.
+        if = {
+            limit = { exists = scope:wc_trace_candidate }
+            wc_ai_trace_record_effect = { RESULT = f_school }
+        }
+        else_if = { limit = { exists = scope:wc_trace_ready } wc_ai_trace_record_effect = { RESULT = p_requirements } }
+        else_if = { limit = { exists = scope:wc_trace_free } wc_ai_trace_record_effect = { RESULT = p_restricted } }
+        else_if = { limit = { exists = scope:wc_trace_known } wc_ai_trace_record_effect = { RESULT = p_unavailable } }
+        else = { wc_ai_trace_record_effect = { RESULT = p_no_match } }
+    }
 }
 
-select_spell_ai_effect = { # Stage 4 
-    save_scope_as = real_caster
-    # get_recommended_targets_list = yes
-    # get_targets_amount_effect = yes
+# The caster has already prepared ordinary candidates. Special modes still use the full school.
+# Save only a successful draw so a zero-weight pool cannot reuse an earlier selection.
+wc_ai_pick_school_spell_effect = {
+    if = {
+        limit = { scope:wc_ai_candidates_for ?= this }
+        random_in_list = {
+            list = possible_$CLASS$_spells
+            weight = {
+                base = 1
+                ai_spell_modifier = { CASTER = scope:caster SPELL = this CLASS = flag:$CLASS$ }
+                wc_ai_spell_diversity_modifier = { CLASS = $CLASS$ }
+            }
+            save_scope_as = cur_spell
+            scope:caster = { set_variable = { name = current_spell_name value = scope:cur_spell } }
+            remove_from_list = possible_$CLASS$_spells
+        }
+    }
+    else = {
+        random_in_global_list = {
+            variable = $GLOBAL_LIST$
+            limit = { wc_ai_selectable_spell_trigger = yes }
+            weight = {
+                base = 1
+                ai_spell_modifier = { CASTER = scope:caster SPELL = this CLASS = flag:$CLASS$ }
+                wc_ai_spell_diversity_modifier = { CLASS = $CLASS$ }
+            }
+            save_scope_as = cur_spell
+            scope:caster = { set_variable = { name = current_spell_name value = scope:cur_spell } }
+        }
+    }
+}
 
-    scope:ai_caster = { # Evaluating caster specific triggers here so that they don't have to be eveluated for every spell
+select_spell_ai_effect = { # Stage 4
+
+    scope:caster = { # Evaluating caster specific triggers here so that they don't have to be eveluated for every spell
         
         if = {
             limit = { OR = { has_any_negative_relation_trigger = yes is_at_war = yes } }
@@ -357,231 +444,21 @@ select_spell_ai_effect = { # Stage 4
         }
     }
     
-    switch = { # Ryalois: Removed any spell available triggers as they were really expensive and it is already checked when picking spell class
+    switch = {
         trigger = var:current_spell_class
-        flag:order = {
-
-                random_in_global_list = {
-                    variable = Order_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root
-                            SPELL = this
-                            CLASS = flag:order
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
-        flag:disorder = {
-
-                random_in_global_list = {
-                    variable = disorder_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root 
-                            SPELL = this 
-                            CLASS = flag:disorder
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
-        flag:life = {
-
-                random_in_global_list = {
-                    variable = life_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root 
-                            SPELL = this 
-                            CLASS = flag:life 
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
-        flag:death = {
-
-                random_in_global_list = {
-                    variable = death_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root 
-                            SPELL = this 
-                            CLASS = flag:death 
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
-        flag:light = {
-
-                random_in_global_list = {
-                    variable = light_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root 
-                            SPELL = this 
-                            CLASS = flag:light 
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
-        flag:shadow = {
-
-                random_in_global_list = {
-                    variable = shadow_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root 
-                            SPELL = this 
-                            CLASS = flag:shadow 
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
-        flag:elemental_air = {
-
-                random_in_global_list = {
-                    variable = elemental_air_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root 
-                            SPELL = this 
-                            CLASS = flag:elemental_air 
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
-        flag:elemental_earth = {
-
-                random_in_global_list = {
-                    variable = elemental_earth_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root 
-                            SPELL = this 
-                            CLASS = flag:elemental_earth 
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
-        flag:elemental_fire = {
-
-                random_in_global_list = {
-                    variable = elemental_fire_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root 
-                            SPELL = this 
-                            CLASS = flag:elemental_fire 
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
-        flag:elemental_water = {
-
-                random_in_global_list = {
-                    variable = elemental_water_spells
-                    save_scope_as = cur_spell
-                    weight = {
-                        base =  1
-                        ai_spell_modifier = { 
-                            CASTER = root 
-                            SPELL = this 
-                            CLASS = flag:elemental_water 
-                        }
-                    }
-                    root = { 
-                        set_variable = {
-                            name = current_spell_name
-                            value = scope:cur_spell
-                        }
-                    }
-                }
-            
-        }
+        flag:order = { wc_ai_pick_school_spell_effect = { CLASS = order GLOBAL_LIST = Order_spells } }
+        flag:disorder = { wc_ai_pick_school_spell_effect = { CLASS = disorder GLOBAL_LIST = disorder_spells } }
+        flag:life = { wc_ai_pick_school_spell_effect = { CLASS = life GLOBAL_LIST = life_spells } }
+        flag:death = { wc_ai_pick_school_spell_effect = { CLASS = death GLOBAL_LIST = death_spells } }
+        flag:light = { wc_ai_pick_school_spell_effect = { CLASS = light GLOBAL_LIST = light_spells } }
+        flag:shadow = { wc_ai_pick_school_spell_effect = { CLASS = shadow GLOBAL_LIST = shadow_spells } }
+        # Add Air here and in wc_clear_repertoire_effect when its first spell is registered.
+        flag:elemental_earth = { wc_ai_pick_school_spell_effect = { CLASS = elemental_earth GLOBAL_LIST = elemental_earth_spells } }
+        flag:elemental_fire = { wc_ai_pick_school_spell_effect = { CLASS = elemental_fire GLOBAL_LIST = elemental_fire_spells } }
+        flag:elemental_water = { wc_ai_pick_school_spell_effect = { CLASS = elemental_water GLOBAL_LIST = elemental_water_spells } }
     }
 
-    scope:ai_caster = {
+    scope:caster = {
         remove_variable = any_negative_relation
         remove_variable = any_positive_relation
         remove_variable = is_benevolent
@@ -599,12 +476,26 @@ select_spell_ai_effect = { # Stage 4
             limit = {
                 debug_only = yes
             }
-            change_global_variable = {
-                name = ai_spells_pre_cast_stage_4
-                add = 1
+            wc_increment_ai_spell_stage_effect = { STAGE = 4 }
+        }
+        # A portal's route determines its rank, target type and cost.
+        if = {
+            limit = { var:current_spell_name = flag:create_portal wc_portal_needs_route_trigger = yes }
+            wc_ai_plan_portal_effect = yes
+            if = {
+                limit = { NOT = { exists = scope:wc_portal_best_destination } }
+                wc_ai_missing_target_effect = yes
             }
         }
-        select_spell_rank_ai_effect = yes
+        if = {
+            limit = { NOT = { exists = scope:wc_ai_no_target } }
+            select_spell_rank_ai_effect = yes
+        }
+    }
+    else_if = {
+        limit = { wc_ai_tracing_trigger = yes }
+        if = { limit = { exists = var:current_spell_name } wc_ai_trace_record_effect = { RESULT = f_location } }
+        else = { wc_ai_trace_record_effect = { RESULT = f_spell } }
     }
 }
 
@@ -743,6 +634,43 @@ set_spell_target_type_effect = {
     remove_variable = old_target_type
 }
 
+# Only ordinary AI casts have a prepared candidate pool. The base rank comes from
+# known_spells. A known third rank does not imply the caster knows the second.
+wc_ai_try_cheaper_rank_effect = {
+    if = {
+        limit = {
+            var:current_spell_rank > 1
+            NOT = { var:current_spell_name = flag:create_portal } # Route and rank are a pair.
+        }
+        if = {
+            limit = {
+                var:current_spell_rank = 3
+                any_in_list = { variable = known_rank_2_spells this = scope:spell_being_ranked }
+            }
+            set_variable = { name = current_spell_rank value = 2 }
+            set_spell_target_type_effect = yes
+        }
+        if = {
+            limit = { has_sufficient_mana_trigger = no }
+            set_variable = { name = current_spell_rank value = 1 }
+            set_spell_target_type_effect = yes
+        }
+    }
+    if = {
+        limit = {
+            has_sufficient_mana_trigger = no
+            # A character in an earthquake can reduce Earth Spike's cost by 20%.
+            # Round the lower bound down and check the exact price after selection.
+            trigger_if = {
+                limit = { var:current_spell_name = flag:earth_spike var:current_spell_rank = 1 }
+                var:wc_current_mana_variable < { value = var:current_spell_mana_cost multiply = 0.8 floor = yes }
+            }
+            trigger_else = { always = yes }
+        }
+        save_temporary_scope_as = wc_ai_unaffordable
+    }
+}
+
 select_spell_rank_ai_effect = { # Stage 5
     
     if = {
@@ -753,6 +681,10 @@ select_spell_rank_ai_effect = { # Stage 5
         var:current_spell_name = { save_temporary_scope_as = spell_being_ranked }
         set_basic_spell_rank_effect = yes
         if = {
+            limit = { var:current_spell_name = flag:create_portal wc_portal_needs_route_trigger = yes }
+            set_variable = { name = current_spell_rank value = scope:wc_portal_best_rank }
+        }
+        else_if = {
             limit = {
                 spell_has_ranks_trigger = { SPELL = var:current_spell_name }
                 OR = {
@@ -791,15 +723,22 @@ select_spell_rank_ai_effect = { # Stage 5
                 has_variable = current_target_type
             }
             if = {
-                limit = {
-                    debug_only = yes
-                }
-                change_global_variable = {
-                    name = ai_spells_pre_cast_stage_5
-                    add = 1
-                }
+                limit = { scope:wc_ai_candidates_for ?= this has_sufficient_mana_trigger = no }
+                wc_ai_try_cheaper_rank_effect = yes
             }
-            select_target_ai_effect = yes
+            if = {
+                limit = { NOT = { exists = scope:wc_ai_unaffordable } }
+                if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_selection_effect = yes }
+                if = {
+                    limit = { debug_only = yes }
+                    wc_increment_ai_spell_stage_effect = { STAGE = 5 }
+                }
+                select_target_ai_effect = yes
+            }
+        }
+        else_if = {
+            limit = { wc_ai_tracing_trigger = yes }
+            wc_ai_trace_record_effect = { RESULT = f_rank_type }
         }
     }
 }
@@ -825,6 +764,13 @@ get_targets_amount_effect = {
                 add = 2
             }
         }
+    }
+}
+
+wc_ai_add_target_county_effect = {
+    save_scope_as = potential_title
+    scope:caster = {
+        add_to_variable_list = { name = target_titles target = scope:potential_title }
     }
 }
 
@@ -854,36 +800,46 @@ get_titles_list_effect = {
                         }
                     }
                 }
-                every_held_title = {
-                    limit = {
-                        tier = tier_barony
-                        satisfy_spell_triggers_barony = { SPELL = scope:caster.var:current_spell_name }
-                    }
-                    save_scope_as = potential_title
-                    scope:caster = {
-                        add_to_variable_list = {
-                            name = target_titles
-                            target = scope:potential_title
-                        }
-                    }
-                }
                 if = {
                     limit = {
                         scope:caster = {
                             NOT = { has_variable = direct_only }
+                            wc_automated_spell_trigger = yes
                         }
                     }
-                    every_vassal_or_below = {
-                        every_held_title = {
-                            limit = {
-                                tier = tier_barony
-                                satisfy_spell_triggers_barony = { SPELL = scope:caster.var:current_spell_name }
-                            }
-                            save_scope_as = potential_title
-                            scope:caster = {
-                                add_to_variable_list = {
-                                    name = target_titles
-                                    target = scope:potential_title
+                    every_sub_realm_barony = {
+                        limit = {
+                            tier = tier_barony
+                            satisfy_spell_triggers_barony = { SPELL = scope:caster.var:current_spell_name }
+                        }
+                        save_scope_as = potential_title
+                        scope:caster = {
+                            add_to_variable_list = { name = target_titles target = scope:potential_title }
+                        }
+                    }
+                }
+                else = {
+                    every_held_title = {
+                        limit = {
+                            tier = tier_barony
+                            satisfy_spell_triggers_barony = { SPELL = scope:caster.var:current_spell_name }
+                        }
+                        save_scope_as = potential_title
+                        scope:caster = {
+                            add_to_variable_list = { name = target_titles target = scope:potential_title }
+                        }
+                    }
+                    if = {
+                        limit = { scope:caster = { NOT = { has_variable = direct_only } } }
+                        every_vassal_or_below = {
+                            every_held_title = {
+                                limit = {
+                                    tier = tier_barony
+                                    satisfy_spell_triggers_barony = { SPELL = scope:caster.var:current_spell_name }
+                                }
+                                save_scope_as = potential_title
+                                scope:caster = {
+                                    add_to_variable_list = { name = target_titles target = scope:potential_title }
                                 }
                             }
                         }
@@ -899,37 +855,17 @@ get_titles_list_effect = {
                         }
                     }
                 }
-                every_held_title = {
-                    limit = {
-                        tier = tier_county
-                    }
-                    save_scope_as = potential_title
-                    scope:caster = {
-                        add_to_variable_list = {
-                            name = target_titles
-                            target = scope:potential_title
-                        }
+                if = {
+                    limit = { scope:caster = { has_variable = direct_only } }
+                    every_held_title = {
+                        limit = { wc_spell_county_target_trigger = { SPELL = scope:caster.var:current_spell_name } }
+                        wc_ai_add_target_county_effect = yes
                     }
                 }
-                if = {
-                    limit = {
-                        scope:caster = {
-                            NOT = { has_variable = direct_only }
-                        }
-                    }
-                    every_vassal_or_below = {
-                        every_held_title = {
-                            limit = {
-                                tier = tier_county
-                            }
-                            save_scope_as = potential_title
-                            scope:caster = {
-                                add_to_variable_list = {
-                                    name = target_titles
-                                    target = scope:potential_title
-                                }
-                            }
-                        }
+                else = {
+                    every_sub_realm_county = {
+                        limit = { wc_spell_county_target_trigger = { SPELL = scope:caster.var:current_spell_name } }
+                        wc_ai_add_target_county_effect = yes
                     }
                 }
             }
@@ -942,40 +878,43 @@ get_titles_list_effect = {
                         }
                     }
                 }
-                every_held_title = {
-                    limit = {
-                        tier = tier_duchy
-                        any_de_jure_county = {
-                            count >= 1
-                        }
-                    }
-                    save_scope_as = potential_title
-                    scope:caster = {
-                        add_to_variable_list = {
-                            name = target_titles
-                            target = scope:potential_title
-                        }
-                    }
-                }
                 if = {
                     limit = {
                         scope:caster = {
                             NOT = { has_variable = direct_only }
+                            wc_automated_spell_trigger = yes
                         }
                     }
-                    every_vassal_or_below = {
-                        every_held_title = {
-                            limit = {
-                                tier = tier_duchy
-                                any_de_jure_county = {
-                                    count >= 1
+                    every_sub_realm_duchy = {
+                        limit = {
+                            wc_spell_duchy_target_trigger = { SPELL = scope:caster.var:current_spell_name CASTER = scope:caster }
+                        }
+                        save_scope_as = potential_title
+                        scope:caster = {
+                            add_to_variable_list = { name = target_titles target = scope:potential_title }
+                        }
+                    }
+                }
+                else = {
+                    every_held_title = {
+                        limit = {
+                            wc_spell_duchy_target_trigger = { SPELL = scope:caster.var:current_spell_name CASTER = scope:caster }
+                        }
+                        save_scope_as = potential_title
+                        scope:caster = {
+                            add_to_variable_list = { name = target_titles target = scope:potential_title }
+                        }
+                    }
+                    if = {
+                        limit = { scope:caster = { NOT = { has_variable = direct_only } } }
+                        every_vassal_or_below = {
+                            every_held_title = {
+                                limit = {
+                                    wc_spell_duchy_target_trigger = { SPELL = scope:caster.var:current_spell_name CASTER = scope:caster }
                                 }
-                            }
-                            save_scope_as = potential_title
-                            scope:caster = {
-                                add_to_variable_list = {
-                                    name = target_titles
-                                    target = scope:potential_title
+                                save_scope_as = potential_title
+                                scope:caster = {
+                                    add_to_variable_list = { name = target_titles target = scope:potential_title }
                                 }
                             }
                         }
@@ -1111,7 +1050,7 @@ get_armies_list_effect = {
             every_war_ally = {
                 every_army = {
                     save_scope_as = this_army
-                    var:real_caster ?= {
+                    scope:caster = {
                         add_to_variable_list = {
                             name = target_armies
                             target = scope:this_army
@@ -1189,21 +1128,480 @@ get_armies_list_effect = {
     }
 }
 
-select_target_ai_effect = { # Stage 6
+# Resolve the war participant without changing who pays for or casts the spell.
+# Only resolve a commission before it starts. Its progress uses the saved participant.
+wc_ai_resolve_army_side_effect = {
+    clear_saved_scope = wc_ai_army_side
+    if = {
+        limit = {
+            OR = { wc_automated_spell_trigger = yes scope:wc_cast_mode ?= flag:manual_order }
+            scope:initiator ?= { is_alive = yes }
+        }
+        if = {
+            limit = { this = scope:initiator exists = commanding_army.army_owner }
+            commanding_army.army_owner = { save_scope_as = wc_ai_army_side }
+        }
+        else_if = {
+            limit = { this = scope:initiator exists = knight_army.army_owner }
+            knight_army.army_owner = { save_scope_as = wc_ai_army_side }
+        }
+        else = {
+            scope:initiator = {
+                if = {
+                    limit = { is_ruler = no is_courtier = yes exists = employer }
+                    employer = { save_scope_as = wc_ai_army_side }
+                }
+                else = { save_scope_as = wc_ai_army_side }
+            }
+        }
+    }
+}
 
-    scope:ai_caster = { # Evaluating spell types here so that they don't have to be eveluated for every recommended target
+# Check the owner once, then offer their individual field armies.
+wc_ai_collect_spell_armies_effect = {
+    if = {
+        limit = {
+            NOT = { is_in_list = wc_ai_checked_army_owners }
+            wc_ai_army_owner_trigger = { TYPE = scope:caster.var:current_target_type }
+        }
+        add_to_temporary_list = wc_ai_checked_army_owners
+        every_army = {
+            limit = {
+                army_owner = prev
+                wc_ai_valid_spell_army_trigger = { SPELL = scope:caster.var:current_spell_name }
+                NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+            }
+            add_to_temporary_list = wc_ai_spell_armies
+        }
+    }
+}
+
+wc_ai_select_spell_army_effect = {
+    remove_variable = original_recipient
+    remove_variable = spell_recipient
+    scope:wc_ai_army_side = {
+        if = {
+            limit = { NOT = { scope:caster.var:current_target_type = flag:enemy_army } }
+            wc_ai_collect_spell_armies_effect = yes
+            every_war_ally = { wc_ai_collect_spell_armies_effect = yes }
+        }
+        if = {
+            limit = { NOT = { scope:caster.var:current_target_type = flag:friendly_army } }
+            every_war_enemy = { wc_ai_collect_spell_armies_effect = yes }
+        }
+    }
+    ordered_in_list = {
+        list = wc_ai_spell_armies
+        order_by = wc_ai_spell_army_score
+        if = {
+            limit = { wc_ai_spell_army_score >= -25 }
+            save_scope_as = spell_target
+            scope:caster = {
+                set_variable = { name = original_recipient value = scope:spell_target.army_owner }
+                set_variable = { name = spell_recipient value = scope:spell_target }
+                add_to_recently_casted_list_effect = { TARGET = scope:spell_target.army_owner }
+            }
+        }
+    }
+}
+
+wc_ai_offer_seduction_target_effect = {
+    scope:caster = {
+        if = {
+            limit = {
+                NOT = { is_target_in_variable_list = { name = recommended_targets_list target = prev } }
+                satisfy_spell_in_class_triggers_character_gui = {
+                    SPELL = var:current_spell_name TARGET = prev CLASS = var:current_spell_class
+                }
+            }
+            add_to_variable_list = { name = recommended_targets_list target = prev }
+        }
+    }
+}
+
+wc_ai_select_seduction_target_effect = {
+    # Mirror cast_seduction_effect. A demon can also act as its own initiator.
+    clear_saved_scope = wc_seduction_master
+    every_relation = {
+        type = summoner
+        save_scope_as = wc_seduction_master
+    }
+    scope:wc_seduction_master ?= {
+        liege ?= { wc_ai_offer_seduction_target_effect = yes }
+        every_relation = { type = rival wc_ai_offer_seduction_target_effect = yes }
+        if = {
+            limit = { is_ruler = yes }
+            every_powerful_vassal = { wc_ai_offer_seduction_target_effect = yes }
+            every_councillor = { wc_ai_offer_seduction_target_effect = yes }
+        }
+        scope:caster = {
+            ordered_in_list = {
+                variable = recommended_targets_list
+                limit = { wc_ai_can_seduce_target_trigger = yes }
+                order_by = wc_ai_seduction_score
+                save_scope_as = spell_target
+                if = {
+                    limit = { wc_ai_seduction_score >= -25 }
+                    scope:caster = {
+                        set_variable = { name = spell_recipient value = scope:spell_target }
+                        add_to_recently_casted_list_effect = { TARGET = scope:spell_target }
+                    }
+                }
+            }
+        }
+    }
+}
+
+# Include knights even when they have no council or court position.
+wc_ai_prepare_cauterize_targets_effect = {
+    every_in_list = { list = wc_ai_cauterize_candidates remove_from_list = wc_ai_cauterize_candidates }
+    wc_ai_offer_cauterize_target_effect = yes
+    scope:initiator = { wc_ai_offer_cauterize_target_effect = yes }
+    every_knight = { wc_ai_offer_cauterize_target_effect = yes }
+    employer ?= {
+        wc_ai_offer_cauterize_target_effect = yes
+        every_knight = { wc_ai_offer_cauterize_target_effect = yes }
+    }
+    every_courtier = {
+        limit = { OR = { has_any_court_position = yes is_councillor = yes } }
+        wc_ai_offer_cauterize_target_effect = yes
+    }
+    every_close_family_member = { wc_ai_offer_cauterize_target_effect = yes }
+    every_relation = { type = summoner wc_ai_offer_cauterize_target_effect = yes }
+    every_relation = { type = master wc_ai_offer_cauterize_target_effect = yes }
+    every_relation = { type = friend wc_ai_offer_cauterize_target_effect = yes }
+    every_relation = { type = lover wc_ai_offer_cauterize_target_effect = yes }
+    if = {
+        limit = { is_at_war = yes }
+        every_war_ally = { wc_ai_offer_cauterize_target_effect = yes }
+    }
+    every_liege_or_above = { wc_ai_offer_cauterize_target_effect = yes }
+    every_vassal = { wc_ai_offer_cauterize_target_effect = yes }
+    every_neighboring_top_liege_realm_owner = { wc_ai_offer_cauterize_target_effect = yes }
+    if = {
+        limit = { has_variable_list = recently_casted_on_by_helpful_targets }
+        every_in_list = {
+            variable = recently_casted_on_by_helpful_targets
+            wc_ai_offer_cauterize_target_effect = yes
+        }
+    }
+}
+
+# Candidate scope. Reject healthy characters before checking diplomatic range.
+wc_ai_offer_cauterize_target_effect = {
+    if = {
+        limit = {
+            is_alive = yes
+            OR = { has_trait_with_flag = injury has_trait_with_flag = magic_injury }
+            NOT = { is_in_list = wc_ai_cauterize_candidates }
+            NOT = { has_trait = ice_block }
+            NOT = { target_has_max_stacks_trigger = { SPELL = flag:cauterize_wound } }
+            save_temporary_scope_as = wc_ai_cauterize_candidate
+            scope:caster = {
+                satisfy_spell_triggers_character = { SPELL = flag:cauterize_wound TARGET = scope:wc_ai_cauterize_candidate }
+            }
+        }
+        add_to_temporary_list = wc_ai_cauterize_candidates
+    }
+}
+
+# Snapshot outgoing hooks once on demand. A hook on B belongs in B's incoming list.
+wc_ai_ensure_mind_blast_index_effect = {
+    if = {
+        # A timed global flag can expire a day before character list entries.
+        limit = {
+            trigger_if = {
+                limit = { has_global_variable = wc_ai_mind_blast_refresh_day }
+                global_var:wc_ai_mind_blast_refresh_day <= wc_spell_today
+            }
+            trigger_else = { always = yes }
+        }
+        every_in_global_list = {
+            variable = wc_ai_mind_blast_indexed_characters
+            limit = { exists = this is_alive = yes has_variable_list = wc_ai_mind_blast_hook_holders }
+            clear_variable_list = wc_ai_mind_blast_hook_holders
+        }
+        clear_global_variable_list = wc_ai_mind_blast_indexed_characters
+        every_living_character = {
+            save_temporary_scope_as = wc_mb_holder
+            every_hooked_character = {
+                limit = {
+                    exists = this
+                    is_alive = yes
+                    NOT = { is_target_in_variable_list = { name = wc_ai_mind_blast_hook_holders target = scope:wc_mb_holder } }
+                }
+                if = {
+                    limit = { NOT = { any_in_list = { variable = wc_ai_mind_blast_hook_holders } } }
+                    add_to_global_variable_list = { name = wc_ai_mind_blast_indexed_characters target = this }
+                }
+                add_to_variable_list = { name = wc_ai_mind_blast_hook_holders target = scope:wc_mb_holder }
+            }
+        }
+        set_global_variable = { name = wc_ai_mind_blast_refresh_day value = { value = current_date add = 30 } }
+    }
+}
+
+# Orders use the caster's hooks and secrets, not the employer's.
+wc_ai_prepare_mind_blast_effect = {
+    every_in_list = { list = wc_ai_mind_blast_candidates remove_from_list = wc_ai_mind_blast_candidates }
+    wc_ai_ensure_mind_blast_index_effect = yes
+    scope:caster = {
+        every_in_list = {
+            variable = wc_ai_mind_blast_hook_holders
+            limit = { exists = this is_alive = yes has_hook = scope:caster }
+            wc_ai_offer_mind_blast_target_effect = yes
+        }
+    }
+    every_secret = {
+        every_secret_knower = { wc_ai_offer_mind_blast_target_effect = yes }
+    }
+}
+
+# Candidate scope. Both paths use the same range and threat checks as the cast.
+wc_ai_offer_mind_blast_target_effect = {
+    if = {
+        limit = {
+            is_alive = yes
+            this != scope:caster
+            NOT = { is_in_list = wc_ai_mind_blast_candidates }
+            NOT = { has_trait = ice_block }
+            save_temporary_scope_as = wc_ai_mind_blast_candidate
+            scope:caster = {
+                satisfy_spell_triggers_character = { SPELL = flag:mind_blast TARGET = scope:wc_ai_mind_blast_candidate }
+            }
+        }
+        add_to_temporary_list = wc_ai_mind_blast_candidates
+    }
+}
+
+wc_ai_select_mind_blast_target_effect = {
+    if = {
+        limit = { scope:wc_ai_candidates_for ?= this }
+        wc_ai_prepare_mind_blast_effect = yes
+    }
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    ordered_in_list = {
+        list = wc_ai_mind_blast_candidates
+        order_by = wc_ai_mind_blast_score
+        position = 0
+        check_range_bounds = no
+        if = {
+            limit = { wc_ai_mind_blast_score >= -25 }
+            save_scope_as = spell_target
+            scope:caster = {
+                set_variable = { name = spell_recipient value = scope:spell_target }
+                add_to_recently_casted_list_effect = { TARGET = scope:spell_target }
+            }
+        }
+    }
+}
+
+# Caster scope. Keep the existing competition weight and never pick a title twice.
+wc_ai_pick_spell_title_effect = {
+    random_in_list = {
+        variable = target_titles
+        limit = {
+            save_temporary_scope_as = wc_ai_candidate
+            scope:caster = {
+                NOT = { is_target_in_variable_list = { name = spell_targets_list target = scope:wc_ai_candidate } }
+            }
+            NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+            wc_ai_concrete_target_weight >= 1
+        }
+        weight = { base = 0 modifier = { add = wc_ai_concrete_target_weight } }
+        save_scope_as = spell_target
+        scope:caster = {
+            if = {
+                limit = { var:current_target_type = flag:title }
+                set_variable = { name = spell_recipient value = scope:spell_target }
+            }
+            else = {
+                add_to_variable_list = { name = spell_targets_list target = scope:spell_target }
+            }
+        }
+    }
+}
+
+# Caster scope. get_titles_list_effect rebuilds target_titles for original_recipient.
+# Keep that owner only if at least one of their titles was actually selected.
+wc_ai_try_owner_titles_effect = {
+    get_titles_list_effect = yes
+    if = {
+        limit = { has_variable_list = target_titles }
+        wc_ai_pick_spell_title_effect = yes
+        if = {
+            limit = {
+                var:current_target_type = flag:title_list
+                var:targets_amount > 1
+                any_in_list = { variable = spell_targets_list }
+            }
+            while = {
+                count = { value = var:targets_amount subtract = 1 }
+                wc_ai_pick_spell_title_effect = yes
+            }
+        }
+    }
+    if = {
+        limit = {
+            NOR = {
+                exists = var:spell_recipient
+                any_in_list = { variable = spell_targets_list }
+            }
+        }
+        remove_variable = original_recipient
+        clear_saved_scope = spell_target
+        clear_variable_list = target_titles
+    }
+}
+
+# Rank distinct owners once. Do not expand any more realms after the first success.
+wc_ai_select_spell_titles_effect = {
+    # Use the requester (or a courtier's employer), even when another mage casts.
+    scope:initiator = {
+        if = {
+            limit = { is_ruler = no is_courtier = yes exists = employer }
+            employer = { save_temporary_scope_as = wc_ai_territory_side }
+        }
+        else = { save_temporary_scope_as = wc_ai_territory_side }
+    }
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    clear_variable_list = spell_targets_list
+    clear_variable_list = target_titles
+    clear_saved_scope = spell_target
+    # Another selection in this event chain may have ranked different owners.
+    every_in_list = {
+        list = wc_ai_title_owners
+        remove_from_list = wc_ai_title_owners
+    }
+    every_in_list = {
+        variable = recommended_targets_list
+        if = {
+            limit = {
+                is_landed = yes
+                NOT = { is_in_list = wc_ai_title_owners }
+            }
+            add_to_temporary_list = wc_ai_title_owners
+        }
+    }
+    ordered_in_list = {
+        list = wc_ai_title_owners
+        order_by = ai_spell_target_character_modifier_value
+        max = 3
+        check_range_bounds = no
+        if = {
+            limit = { NOT = { exists = scope:caster.var:original_recipient } }
+            save_temporary_scope_value_as = { name = wc_ai_owner_score value = ai_spell_target_character_modifier_value }
+            if = {
+                limit = { scope:wc_ai_owner_score >= -25 }
+                save_temporary_scope_as = wc_ai_title_owner
+                scope:caster = {
+                    set_variable = { name = original_recipient value = prev }
+                    wc_ai_try_owner_titles_effect = yes
+                }
+            }
+        }
+    }
+    if = {
+        limit = { exists = var:original_recipient }
+        add_to_recently_casted_list_effect = { TARGET = var:original_recipient }
+    }
+}
+
+# Only inspect characters after the AI has drawn an affordable Mania or Judgement.
+# Check the rare condition before diplomatic range and the usual target scoring.
+wc_ai_offer_mania_judgement_target_effect = {
+    if = {
+        limit = {
+            is_alive = yes
+            trigger_if = {
+                limit = { scope:cur_spell = flag:mania }
+                target_has_psych_illness_trigger = yes
+            }
+            trigger_else = {
+                has_any_secrets = yes
+                this != scope:caster
+                this != scope:initiator
+            }
+            NOT = { has_trait = ice_block }
+            save_temporary_scope_as = wc_ai_candidate
+            scope:caster = {
+                NOT = { is_target_in_variable_list = { name = recommended_targets_list target = scope:wc_ai_candidate } }
+                in_diplomatic_range_trigger = { target = scope:wc_ai_candidate }
+            }
+        }
+        scope:caster = { add_to_variable_list = { name = recommended_targets_list target = prev } }
+    }
+}
+
+wc_ai_collect_mania_judgement_targets_effect = {
+    clear_variable_list = recommended_targets_list
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    clear_saved_scope = spell_target
+    if = {
+        limit = { var:current_spell_name = flag:mania }
+        wc_ai_offer_mania_judgement_target_effect = yes
+        if = {
+            limit = { this != scope:initiator }
+            scope:initiator = { wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+        every_relation = { type = summoner wc_ai_offer_mania_judgement_target_effect = yes }
+        every_relation = { type = master wc_ai_offer_mania_judgement_target_effect = yes }
+        every_relation = { type = friend wc_ai_offer_mania_judgement_target_effect = yes }
+        every_relation = { type = lover wc_ai_offer_mania_judgement_target_effect = yes }
+        if = {
+            limit = { is_at_war = yes }
+            every_war_ally = { wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+        if = {
+            limit = { has_variable_list = recently_casted_on_by_helpful_targets }
+            every_in_list = { variable = recently_casted_on_by_helpful_targets wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+    }
+    else = {
+        every_relation = { type = rival wc_ai_offer_mania_judgement_target_effect = yes }
+        if = {
+            limit = { is_at_war = yes }
+            every_war_enemy = { wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+        if = {
+            limit = { has_variable_list = recently_casted_on_by_harmful_targets }
+            every_in_list = { variable = recently_casted_on_by_harmful_targets wc_ai_offer_mania_judgement_target_effect = yes }
+        }
+    }
+    every_courtier = {
+        limit = { OR = { has_any_court_position = yes is_councillor = yes } }
+        wc_ai_offer_mania_judgement_target_effect = yes
+    }
+    every_close_family_member = { wc_ai_offer_mania_judgement_target_effect = yes }
+    every_liege_or_above = { wc_ai_offer_mania_judgement_target_effect = yes }
+    every_vassal = { wc_ai_offer_mania_judgement_target_effect = yes }
+    every_neighboring_top_liege_realm_owner = { wc_ai_offer_mania_judgement_target_effect = yes }
+
+    # Search the employer's court only if the usual groups yielded nobody.
+    if = {
+        limit = { NOT = { any_in_list = { variable = recommended_targets_list } } }
+        employer ?= { every_courtier = { wc_ai_offer_mania_judgement_target_effect = yes } }
+    }
+}
+
+wc_ai_select_non_army_target_effect = {
+
+    scope:caster = { # Evaluating spell types here so that they don't have to be eveluated for every recommended target
         
         # Spell type
         if = {
-            limit = { spell_in_class_is_harmful_trigger = { SPELL = scope:ai_caster.var:current_spell_name CLASS = var:current_spell_class } }
+            limit = { spell_in_class_is_harmful_trigger = { SPELL = scope:caster.var:current_spell_name CLASS = var:current_spell_class } }
             set_variable = spell_is_harmful
         }
         if = {
-            limit = { spell_in_class_is_helpful_trigger = { SPELL = scope:ai_caster.var:current_spell_name CLASS = var:current_spell_class } }
+            limit = { spell_in_class_is_helpful_trigger = { SPELL = scope:caster.var:current_spell_name CLASS = var:current_spell_class } }
             set_variable = spell_is_helpful
         }
         if = {
-            limit = { spell_is_ritual_trigger = { SPELL = scope:ai_caster.var:current_spell_name } }
+            limit = { spell_is_ritual_trigger = { SPELL = scope:caster.var:current_spell_name } }
             set_variable = spell_is_ritual
         }
 
@@ -1251,50 +1649,105 @@ select_target_ai_effect = { # Stage 6
     }
 
     set_variable = eligible_only 
-    set_variable = {
-        name = real_caster 
-        value = this
-    }
-
-    get_recommended_targets_list = yes
-    get_targets_amount_effect = yes
 
     if = {
-        limit = { 
+        limit = {
+            var:current_spell_name = flag:cauterize_wound
+            wc_ai_selecting_cast_trigger = yes
+        }
+        # Only the special picker has already checked for injured candidates.
+        if = {
+            limit = { scope:wc_ai_candidates_for ?= this }
+            wc_ai_prepare_cauterize_targets_effect = yes
+        }
+        remove_variable = spell_recipient
+        remove_variable = original_recipient
+        clear_variable_list = recommended_targets_list
+        every_in_list = {
+            list = wc_ai_cauterize_candidates
+            scope:caster = {
+                add_to_variable_list = { name = recommended_targets_list target = prev }
+            }
+        }
+    }
+    else_if = {
+        limit = {
+            scope:wc_ai_candidates_for ?= this
+            OR = { var:current_spell_name = flag:mania var:current_spell_name = flag:judgement }
+        }
+        wc_ai_collect_mania_judgement_targets_effect = yes
+    }
+    else = { get_recommended_targets_list = { CANDIDATE = satisfy_spell_in_class_triggers_character_gui } }
+    get_targets_amount_effect = yes
+
+    # A previous patient or resurrection target must win the new selection.
+    if = {
+        limit = {
+            exists = var:spell_recipient
+            OR = {
+                wc_selected_spell_is_ranked_heal_trigger = yes
+                var:current_spell_name = flag:raise_dead
+                var:current_spell_name = flag:supreme_raise_dead
+            }
+            wc_ai_selecting_cast_trigger = yes
+        }
+        remove_variable = spell_recipient
+    }
+
+    if = {
+        limit = {
             spell_hack_activated_trigger = no
-            any_in_list = {
-                variable = recommended_targets_list
-                count >= 3
+            # One candidate is enough. Multi-target spells can select up to three.
+            OR = {
+                var:current_spell_name = flag:seduction
+                any_in_list = { variable = recommended_targets_list }
             }
         }
         if = {
+            limit = { var:current_spell_name = flag:seduction }
+            wc_ai_select_seduction_target_effect = yes
+        }
+        else_if = {
             limit = {
                 OR = {
-                    var:current_target_type = flag:character
                     var:current_target_type = flag:title
                     var:current_target_type = flag:title_list
-                    var:current_target_type = flag:friendly_army
-                    var:current_target_type = flag:army
-                    var:current_target_type = flag:enemy_army
                 }
             }
+            wc_ai_select_spell_titles_effect = yes
+        }
+        else_if = {
+            limit = { var:current_target_type = flag:character }
             ordered_in_list = {
-                # weight = {
-                #     base =  1
-                #     ai_spell_target_character_modifier = { TARGET = scope:spell_target CASTER = root SPELL = var:current_spell_name }
-                # }
                 variable = recommended_targets_list
+                limit = {
+                    NOT = { has_trait = ice_block }
+                    NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+                    wc_ai_elemental_summon_conflict_trigger = no
+                    wc_ai_heal_conflict_trigger = no
+                    # Family and dynasty lists can bypass the spellbook's candidate checks.
+                    trigger_if = {
+                        limit = {
+                            OR = {
+                                scope:caster.var:current_spell_name = flag:raise_dead
+                                scope:caster.var:current_spell_name = flag:supreme_raise_dead
+                            }
+                        }
+                        save_temporary_scope_as = wc_resurrection_candidate
+                        scope:caster = {
+                            satisfy_spell_triggers_character = {
+                                SPELL = var:current_spell_name TARGET = scope:wc_resurrection_candidate
+                            }
+                        }
+                    }
+                    trigger_else = { always = yes }
+                }
                 order_by = ai_spell_target_character_modifier_value
                 save_scope_as = spell_target
                 if = {
-                    limit = {
-                        ai_spell_target_character_modifier_value >= -25
-                    }
-                    scope:ai_caster = {
-                        set_variable = {
-                            name = spell_recipient
-                            value = scope:spell_target
-                        }
+                    limit = { ai_spell_target_character_modifier_value >= -25 }
+                    scope:caster = {
+                        set_variable = { name = spell_recipient value = scope:spell_target }
                         add_to_recently_casted_list_effect = { TARGET = scope:spell_target }
                     }
                 }
@@ -1308,15 +1761,16 @@ select_target_ai_effect = { # Stage 6
                 count = var:targets_amount
                 ordered_in_list = {
                     limit = {
-                        any_in_list = { 
-                            variable = spell_targets_list 
-                            save_temporary_scope_as = my_target
-                            NOT = { this = scope:my_target }
+                        NOT = { has_trait = ice_block }
+                        save_temporary_scope_as = wc_ai_candidate
+                        scope:caster = {
+                            NOT = { is_target_in_variable_list = { name = spell_targets_list target = scope:wc_ai_candidate } }
                         }
+                        NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
                     }
                     # weight = {
                     #     base =  1
-                    #     ai_spell_target_character_modifier = { TARGET = scope:spell_target CASTER = root SPELL = var:current_spell_name }
+                    #     ai_spell_target_character_modifier = { TARGET = scope:spell_target CASTER = scope:caster SPELL = var:current_spell_name }
                     # }
                     order_by = ai_spell_target_character_modifier_value
                     variable = recommended_targets_list
@@ -1325,7 +1779,7 @@ select_target_ai_effect = { # Stage 6
                         limit = {
                             ai_spell_target_character_modifier_value >= -25
                         }
-                        scope:ai_caster = {
+                        scope:caster = {
                             add_to_variable_list = {
                                 name = spell_targets_list
                                 target = scope:spell_target
@@ -1335,120 +1789,121 @@ select_target_ai_effect = { # Stage 6
                 }
             }
         }
-
-        scope:ai_caster = {
-            remove_variable = spell_is_harmful
-            remove_variable = spell_is_helpful
-            remove_variable = spell_is_ritual
-
-            remove_variable = magic_user_light
-            remove_variable = magic_user_shadow
-            remove_variable = magic_user_life
-            remove_variable = magic_user_death
-            remove_variable = magic_user_order
-            remove_variable = magic_user_disorder
-            remove_variable = magic_user_elemental_fire
-            remove_variable = magic_user_elemental_water
-            remove_variable = magic_user_elemental_earth
-            remove_variable = magic_user_elemental_air
-        }
-
-        if = {
-            limit = {
-                var:current_target_type = flag:title
-                exists = var:spell_recipient
-            }
-            set_variable = {
-                name = original_recipient
-                value = var:spell_recipient
-            }
-            remove_variable = spell_recipient
-            get_titles_list_effect = yes
-            random_in_list = {
-                # TODO_MAGIC_AI: Add title weight modifier
-                # weight = {
-                #     base =  1
-                #     ai_spell_target_character_modifier = { TARGET = scope:spell_target CASTER = root SPELL = var:current_spell_name }
-                # }
-                variable = target_titles
-                save_scope_as = spell_target
-                scope:ai_caster = {
-                    set_variable = {
-                        name = spell_recipient
-                        value = scope:spell_target
-                    }
-                }
-            }
-        }
-        else_if = {
-            limit = {
-                var:current_target_type = flag:title_list
-                exists = var:spell_recipient
-            }
-            set_variable = {
-                name = original_recipient
-                value = var:spell_recipient
-            }
-            remove_variable = spell_recipient
-            get_titles_list_effect = yes
-            while = {
-                count = var:targets_amount
-                random_in_list = {
-                    limit = {
-                        any_in_list = { 
-                            variable = spell_targets_list
-                            NOT = { this = scope:spell_target }
-                        }
-                    }
-                    # TODO_MAGIC_AI: Add title weight modifier
-                    # weight = {
-                    #     base =  1
-                    #     ai_spell_target_character_modifier = { TARGET = scope:spell_target CASTER = root SPELL = var:current_spell_name }
-                    # }
-                    variable = target_titles
-                    save_scope_as = spell_target
-                    scope:ai_caster = {
-                        add_to_variable_list = {
-                            name = spell_targets_list
-                            target = scope:spell_target
-                        }
-                    }
-                }
-            }
-        }
-        else_if = {
-            limit = {
-                OR = {
-                    var:current_target_type = flag:friendly_army
-                    var:current_target_type = flag:army
-                    var:current_target_type = flag:enemy_army
-                }
-                exists = var:spell_recipient
-            }
-            set_variable = {
-                name = original_recipient
-                value = var:spell_recipient
-            }
-            remove_variable = spell_recipient
-            get_armies_list_effect = yes
-            random_in_list = {
-                # TODO_MAGIC_AI: Add title weight modifier
-                # weight = {
-                #     base =  1
-                #     ai_spell_target_character_modifier = { TARGET = scope:spell_target CASTER = root SPELL = var:current_spell_name }
-                # }
-                variable = target_armies
-                save_scope_as = spell_target
-                scope:ai_caster = {
-                    set_variable = {
-                        name = spell_recipient
-                        value = scope:spell_target
-                    }
-                }
-            }
-        }
-        
     }
+
+    # An empty search must not leak scoring flags into a second draw.
+    scope:caster = {
+        remove_variable = spell_is_harmful
+        remove_variable = spell_is_helpful
+        remove_variable = spell_is_ritual
+
+        remove_variable = magic_user_light
+        remove_variable = magic_user_shadow
+        remove_variable = magic_user_life
+        remove_variable = magic_user_death
+        remove_variable = magic_user_order
+        remove_variable = magic_user_disorder
+        remove_variable = magic_user_elemental_fire
+        remove_variable = magic_user_elemental_water
+        remove_variable = magic_user_elemental_earth
+        remove_variable = magic_user_elemental_air
+    }
+}
+
+# Bypass the ordinary character recommendations and their unrelated opinion roll.
+wc_ai_select_crimson_binding_target_effect = {
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    scope:initiator = {
+        ordered_prisoner = {
+            limit = { wc_ai_crimson_binding_candidate_trigger = yes }
+            order_by = wc_ai_crimson_binding_score
+            position = 0
+            check_range_bounds = no
+            save_scope_as = spell_target
+            scope:caster = {
+                set_variable = { name = spell_recipient value = scope:spell_target }
+                add_to_recently_casted_list_effect = { TARGET = scope:spell_target }
+            }
+        }
+    }
+}
+
+# Prisoners rarely appear among the ordinary court, family and war targets.
+# A delegated cast still uses the prison and traits of the performing mage.
+wc_ai_select_improved_body_target_effect = {
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    ordered_prisoner = {
+        limit = { wc_ai_improved_body_candidate_trigger = yes }
+        order_by = {
+            save_temporary_scope_as = wc_body_candidate
+            value = "scope:caster.opinion(scope:wc_body_candidate)"
+            multiply = -1
+        }
+        position = 0
+        check_range_bounds = no
+        save_scope_as = spell_target
+        scope:caster = {
+            set_variable = { name = spell_recipient value = scope:spell_target }
+            add_to_recently_casted_list_effect = { TARGET = scope:spell_target }
+        }
+    }
+}
+
+# Missing routes and rejected targets use the same one-shot redraw as an unaffordable rank.
+wc_ai_missing_target_effect = {
+    clear_saved_scope = spell_target
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    remove_variable = create_portal_destination
+    clear_variable_list = spell_targets_list
+    clear_variable_list = recommended_targets_list
+    remove_variable = eligible_only
+    remove_variable = targets_amount
+    save_temporary_scope_as = wc_ai_no_target
+}
+
+select_target_ai_effect = { # Stage 6
+    if = {
+        limit = { var:current_spell_name = flag:crimson_binding wc_ai_selecting_cast_trigger = yes }
+        wc_ai_select_crimson_binding_target_effect = yes
+    }
+    else_if = {
+        limit = { var:current_spell_name = flag:blessed_bastion }
+        # The owner is fixed. Rank their duchies without an opinion roll.
+        scope:initiator = {
+            save_temporary_scope_as = wc_ai_title_owner
+            save_temporary_scope_as = wc_ai_territory_side
+        }
+        save_temporary_scope_value_as = { name = wc_ai_owner_score value = 0 }
+        remove_variable = spell_recipient
+        clear_variable_list = spell_targets_list
+        set_variable = { name = original_recipient value = scope:initiator }
+        get_targets_amount_effect = yes
+        wc_ai_try_owner_titles_effect = yes
+    }
+    else_if = {
+        limit = { var:current_spell_name = flag:create_portal wc_portal_needs_route_trigger = yes }
+        wc_ai_apply_portal_plan_effect = yes
+    }
+    else_if = {
+        limit = { wc_ai_army_target_type_trigger = { TYPE = var:current_target_type } }
+        if = {
+            limit = { spell_hack_activated_trigger = no exists = scope:wc_ai_army_side }
+            wc_ai_select_spell_army_effect = yes
+        }
+    }
+    else_if = {
+        limit = { var:current_spell_name = flag:improved_body spell_hack_activated_trigger = no }
+        wc_ai_select_improved_body_target_effect = yes
+    }
+    else_if = {
+        limit = { var:current_spell_name = flag:mind_blast spell_hack_activated_trigger = no }
+        wc_ai_select_mind_blast_target_effect = yes
+    }
+    else = { wc_ai_select_non_army_target_effect = yes }
+
     if = {
         limit = {
             OR = {
@@ -1477,14 +1932,37 @@ select_target_ai_effect = { # Stage 6
             limit = {
                 debug_only = yes
             }
-            change_global_variable = {
-                name = ai_spells_pre_cast_stage_6
-                add = 1
+            wc_increment_ai_spell_stage_effect = { STAGE = 6 }
+        }
+        # These prices depend on the actual recipient or number of targets.
+        if = {
+            limit = {
+                scope:wc_ai_candidates_for ?= this
+                OR = {
+                    var:current_spell_name = flag:earth_spike
+                    var:current_spell_name = flag:backdraft
+                    var:current_spell_name = flag:power_word_barrier
+                }
             }
+            execute_scoped_spell_effect = { SPELL = var:current_spell_name EFFECT = set_spell_mana_cost_variable_effect }
+            if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_selection_effect = yes }
         }
         set_secondary_variables_ai_effect = yes
     }
-    # TODO_MAGIC_AI: Select non-character & list options
+    else_if = {
+        limit = {
+            scope:wc_ai_candidates_for ?= this
+            OR = {
+                var:current_spell_name = flag:mania
+                var:current_spell_name = flag:judgement
+                var:current_spell_name = flag:cauterize_wound
+                var:current_spell_name = flag:mind_blast
+                var:current_spell_name = flag:create_portal
+            }
+        }
+        wc_ai_missing_target_effect = yes
+    }
+    else_if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_target } }
 }
 
 
@@ -1494,6 +1972,25 @@ set_multiple_targets_ai_effect = {
 }
 
 set_secondary_variables_ai_effect = { # Stage 7
+    # Learning and cooldown manipulation select a spell, not a cast or a form.
+    if = {
+        limit = { wc_ai_selecting_cast_trigger = yes }
+        wc_ai_prepare_cast_options_effect = yes
+    }
+    else = {
+        remove_variable = current_secondary_interaction
+        remove_variable = current_secondary_interaction_target
+    }
+    if = {
+        limit = {
+            debug_only = yes
+        }
+        wc_increment_ai_spell_stage_effect = { STAGE = 7 }
+    }
+    cast_spell_effect_ai = yes
+}
+
+wc_ai_prepare_cast_options_effect = {
     set_spell_secondary_interaction_effect = { SPELL = var:current_spell_name }
     if = {
         limit = {
@@ -1501,11 +1998,11 @@ set_secondary_variables_ai_effect = { # Stage 7
         }
         random_list = {
             10 = {
-                set_variable = { name = raise_dead_type value = flag:undead }
+                set_variable = { name = current_raise_dead_type value = flag:undead }
             }
             10 = {
                 trigger = { has_perk = death_magic_tree_1_perk_8 }
-                set_variable = { name = raise_dead_type value = flag:abomination }
+                set_variable = { name = current_raise_dead_type value = flag:abomination }
             }
             10 = {
                 trigger = { 
@@ -1520,118 +2017,109 @@ set_secondary_variables_ai_effect = { # Stage 7
                         }
                     }
                 }
-                set_variable = { name = raise_dead_type value = flag:banshee }
+                set_variable = { name = current_raise_dead_type value = flag:banshee }
             }
             10 = {
                 trigger = { has_perk = death_magic_tree_2_perk_3 }
-                set_variable = { name = raise_dead_type value = flag:ghoul }
+                set_variable = { name = current_raise_dead_type value = flag:ghoul }
             }
         }
+        # Include the selected form in the price checked at stage 8.
+        set_spell_mana_cost_variable_effect = { SPELL = raise_dead RANK = 0 TYPE = death }
     }
-    if = {
-        limit = {
-            debug_only = yes
-        }
-        change_global_variable = {
-            name = ai_spells_pre_cast_stage_7
-            add = 1
-        }
-    }
-    cast_spell_effect_ai = yes
 }
 
 cast_spell_sgui_effect = {
     if = {
+        limit = { var:current_secondary_interaction ?= flag:wc_magic_summon_demon_interaction }
+        set_variable = { name = current_secondary_interaction_target value = scope:initiator }
+    }
+    if = {
         limit = {
-            is_ai = yes
+            wc_automated_spell_trigger = yes
             has_variable = current_secondary_interaction
             exists = var:current_secondary_interaction_target
-            NOR = {
-                spell_hack_activated_trigger = yes
-                wc_presence_of_mind_activated_trigger = yes
-                wc_reverse_causality_activated_trigger = yes
-            }
+            wc_ai_selecting_cast_trigger = yes
         }
         switch = {
             trigger = var:current_secondary_interaction
 
             flag:wc_magic_fire_shield_interaction = {
-                if = {
-                    limit = { exists = var:current_secondary_interaction_target }
-                    run_interaction = {
-                        interaction = wc_magic_fire_shield_interaction
-                        actor = var:real_caster
-                        recipient = var:current_secondary_interaction_target
-                        execute_threshold = accept
+                # The UI picker requires a secondary recipient. For AI the
+                # primary shield still works when nobody qualifies for the bonus.
+                remove_variable = fire_shield_secondary_target
+                var:current_secondary_interaction_target = {
+                    wc_collect_fire_shield_targets_effect = { LIST = wc_twin_flame_candidates }
+                }
+                random_in_list = {
+                    list = wc_twin_flame_candidates
+                    limit = { is_alive = yes }
+                    save_scope_as = wc_twin_flame_target
+                    scope:caster = {
+                        set_variable = { name = fire_shield_secondary_target value = scope:wc_twin_flame_target }
                     }
                 }
+                execute_scoped_spell_effect = { EFFECT = spell_cast_effect SPELL = var:current_spell_name }
             }
 
             flag:wc_magic_give_disease_interaction = {
                 if = {
-                    limit = { exists = var:current_secondary_interaction_target }
-                    run_interaction = {
-                        interaction = wc_magic_give_disease_interaction
-                        actor = var:real_caster
-                        recipient = var:current_secondary_interaction_target
-                        execute_threshold = accept
+                    limit = { var:current_spell_name = flag:curse }
+                    if = {
+                        limit = { has_perk = disorder_magic_tree_1_perk_1 }
+                        wc_ai_choose_curse_effect = yes
+                        # No eligible curse means no cast, mana cost or cooldown.
+                        if = {
+                            limit = { exists = scope:wc_ai_curse }
+                            set_variable = { name = curse_type value = scope:wc_ai_curse }
+                            execute_scoped_spell_effect = { EFFECT = spell_cast_effect SPELL = var:current_spell_name }
+                        }
+                    }
+                }
+                else_if = {
+                    limit = { var:current_spell_name = flag:give_disease }
+                    wc_ai_choose_disease_effect = yes
+                    if = {
+                        limit = { exists = scope:wc_ai_disease }
+                        set_variable = { name = give_disease_type value = scope:wc_ai_disease }
+                        execute_scoped_spell_effect = { EFFECT = spell_cast_effect SPELL = var:current_spell_name }
                     }
                 }
             }
 
             flag:wc_magic_epidemic_interaction = {
-                if = {
-                    limit = { exists = var:current_secondary_interaction_target }
-                    run_interaction = {
-                        interaction = wc_magic_epidemic_interaction
-                        actor = var:real_caster
-                        recipient = var:current_secondary_interaction_target
-                        execute_threshold = accept
-                    }
-                }
+                wc_ai_choose_epidemic_effect = yes
+                execute_scoped_spell_effect = { EFFECT = spell_cast_effect SPELL = var:current_spell_name }
             }
 
             flag:wc_magic_druid_forms_interaction = {
                 if = {
                     limit = { exists = var:current_secondary_interaction_target }
-                    run_interaction = {
-                        interaction = wc_magic_druid_forms_interaction
-                        actor = var:real_caster
-                        recipient = var:current_secondary_interaction_target
-                        execute_threshold = accept
-                    }
+                    # Keep the caller's initiator through the AI-only form choice.
+                    wc_cast_druid_forms_effect = yes
                 }
             }
 
             flag:wc_magic_summon_demon_interaction = {
                 if = {
-                    limit = { exists = var:current_secondary_interaction_target }
-                    run_interaction = {
-                        interaction = wc_magic_summon_demon_interaction
-                        actor = var:real_caster
-                        recipient = var:current_secondary_interaction_target
-                        execute_threshold = accept
-                    }
+                    limit = { exists = var:current_secondary_interaction_target wc_can_start_summon_trigger = yes }
+                    wc_ai_choose_summoned_demon_effect = yes
+                    wc_confirm_summon_effect = yes
                 }
             }
         }
-
-        # Done in interaction
-        # execute_scoped_spell_effect = {
-        #     EFFECT = spell_cast_effect
-        #     SPELL = var:current_spell_name
-        # }
     }
     else_if = {
         limit = {
-            is_ai = no
-            NOR = {
-                spell_hack_activated_trigger = yes
-                wc_presence_of_mind_activated_trigger = yes
-                wc_reverse_causality_activated_trigger = yes
-            }
+            wc_manual_spell_trigger = yes
+            wc_ai_selecting_cast_trigger = yes
             has_variable = current_secondary_interaction
-            has_variable = current_secondary_interaction_target
+            exists = var:current_secondary_interaction_target
+        }
+        # The player opens the interaction. Pin the selected mage across the GUI close.
+        scope:controller = {
+            set_variable = { name = wc_pending_spell_caster value = scope:caster }
+            set_variable = { name = wc_pending_spell value = scope:caster.var:current_spell_name }
         }
         switch = {
             trigger = var:current_secondary_interaction
@@ -1639,7 +2127,7 @@ cast_spell_sgui_effect = {
             flag:wc_magic_fire_shield_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_fire_shield_interaction
-                    actor = var:real_caster
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
@@ -1647,7 +2135,7 @@ cast_spell_sgui_effect = {
             flag:wc_magic_give_disease_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_give_disease_interaction
-                    actor = var:real_caster
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
@@ -1655,7 +2143,7 @@ cast_spell_sgui_effect = {
             flag:wc_magic_epidemic_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_epidemic_interaction
-                    actor = var:real_caster
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
@@ -1663,7 +2151,7 @@ cast_spell_sgui_effect = {
             flag:wc_magic_druid_forms_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_druid_forms_interaction
-                    actor = var:real_caster
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
@@ -1671,17 +2159,12 @@ cast_spell_sgui_effect = {
             flag:wc_magic_summon_demon_interaction = {
                 open_interaction_window = {
                     interaction = wc_magic_summon_demon_interaction
-                    actor = var:real_caster
+                    actor = scope:controller
                     recipient = var:current_secondary_interaction_target
                 }
             }
         }
 
-        # Done in interaction
-        # execute_scoped_spell_effect = {
-        #     EFFECT = spell_cast_effect
-        #     SPELL = var:current_spell_name
-        # }
     }
     else = {
         if = {
@@ -1738,46 +2221,64 @@ cast_spell_sgui_effect = {
 
 cast_spell_effect_ai = { # Stage 8
     if = {
+        # An invalid order must not enter the retry path or turn into a personal cast.
+        limit = { wc_valid_ai_spell_roles_trigger = no }
+        if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_authority } }
+    }
+    else_if = {
         limit = {
             can_cast_selected_spell_trigger = yes
         }
+        if = {
+            limit = { wc_ai_tracing_trigger = yes }
+            wc_ai_trace_record_effect = { RESULT = pass }
+            set_variable = { name = wc_ai_trace_pending value = var:current_spell_name }
+        }
         cast_spell_sgui_effect = yes
+        if = {
+            limit = { wc_ai_tracing_trigger = yes has_variable = wc_ai_trace_pending }
+            if = { limit = { has_variable = current_secondary_interaction } debug_log = "WCAI F secondary" }
+            else = { debug_log = "WCAI F dispatch" }
+            remove_variable = wc_ai_trace_pending
+        }
         if = {
             limit = {
                 debug_only = yes
             }
-            change_global_variable = {
-                name = ai_spells_pre_cast_stage_8
-                add = 1
+            wc_increment_ai_spell_stage_effect = { STAGE = 8 }
+        }
+    }
+    # A target-dependent price can still exceed the budget after the search.
+    else_if = {
+        limit = { scope:wc_ai_candidates_for ?= this has_sufficient_mana_trigger = no }
+        if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_mana } }
+    }
+    else = {
+        if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_trace_record_effect = { RESULT = f_final } }
+        # Preserve executor, controller and mode across the delay. Never delegate a retry.
+        scope:initiator = {
+            if = {
+                limit = { NOT = { has_character_flag = one_more_try } }
+                add_character_flag = { flag = one_more_try days = 30 }
+                if = { limit = { wc_ai_tracing_trigger = yes } debug_log = "WCAI queue retry"
+                    save_scope_value_as = { name = wc_trace_entry value = flag:retry }
+                    save_scope_value_as = { name = wc_trace_parent value = scope:wc_trace_id } }
+                trigger_event = {
+                    on_action = wc_ai_retry_cast
+                    days = { 1 7 }
+                }
             }
         }
     }
-    else_if = { # try again later
-        limit = {
-            NOT = { has_character_flag = one_more_try }
-        }
-        add_character_flag = {
-            flag = one_more_try
-            days = 30
-        }
-        trigger_event = {
-            on_action = wc_ai_subsequent_cast_on_action
-            days = { 1 7 }
-        }
-    }
-    remove_variable = current_secondary_interaction
-    remove_variable = current_secondary_interaction_target
-    remove_variable = casting_on_behalf
-    remove_magic_variables = yes
 }
 
 remove_magic_variables = {
     # Remove all spell-related variables
+    remove_variable = current_raise_dead_type
     remove_variable = current_spell_name
     remove_variable = current_spell_rank
     remove_variable = current_spell_mana_cost
     remove_variable = current_spell_class
-    remove_variable = known_spells
     remove_variable = casting_on_behalf
 
     remove_variable = current_target_type
@@ -1792,7 +2293,9 @@ remove_magic_variables = {
     remove_variable = spell_recipient
     remove_variable = original_recipient
     remove_variable = spellbook_type_view
-    remove_variable = spell_targets_list
+    clear_variable_list = spell_targets_list
+    remove_variable = create_portal_destination
+    remove_variable = current_destination
     remove_variable = previous_target
     clear_variable_list = target_titles
 
@@ -1831,10 +2334,12 @@ ai_check_channeled_spells_effect = {
                 }
                 random_in_list = {
                     variable = current_spells_channeling
-                    save_scope_as = this_spell
-                    execute_scoped_spell_effect = {
-                        SPELL = scope:this_spell
-                        EFFECT = cancel_cast_effect
+                    save_scope_as = wc_channel_to_stop
+                    prev = {
+                        wc_dispatch_active_spell_effect = {
+                            SPELL = scope:wc_channel_to_stop
+                            EFFECT = cancel_cast_effect
+                        }
                     }
                 }
             }
@@ -1843,3 +2348,292 @@ ai_check_channeled_spells_effect = {
 }
 
 # TODO_MAGIC_AI: Exceptions for Raise dead?
+
+# Temporary scopes and lists can survive another attempt in the same event chain.
+wc_ai_plan_portal_effect = {
+    clear_saved_scope = wc_portal_best_destination
+    clear_saved_scope = wc_portal_best_target
+    clear_saved_scope = wc_portal_best_rank
+    clear_saved_scope = wc_portal_home
+    every_in_list = { list = wc_portal_returnees remove_from_list = wc_portal_returnees }
+    every_in_list = { list = wc_portal_forces remove_from_list = wc_portal_forces }
+    save_temporary_scope_value_as = { name = wc_portal_best_score value = 0 }
+    scope:initiator = { wc_ai_offer_travel_portal_effect = { SCORE = 200 } }
+    if = {
+        limit = { this != scope:initiator }
+        wc_ai_offer_travel_portal_effect = { SCORE = 175 }
+    }
+
+    # A courtier acts for their own court. A camp has a physical home too.
+    scope:initiator = {
+        if = {
+            limit = { is_ruler = no is_courtier = yes exists = employer }
+            employer = { save_temporary_scope_as = wc_portal_court }
+        }
+        else = { save_temporary_scope_as = wc_portal_court }
+    }
+    scope:wc_portal_court = {
+        if = {
+            limit = { is_landless_ruler = yes exists = domicile.domicile_location.barony }
+            domicile.domicile_location.barony = { save_temporary_scope_as = wc_portal_home }
+        }
+        else = { capital_barony ?= { save_temporary_scope_as = wc_portal_home } }
+        if = {
+            limit = {
+                exists = scope:wc_portal_home
+                scope:wc_portal_home = { wc_portal_destination_trigger = yes }
+                is_ai = yes
+            }
+            if = {
+                limit = {
+                    is_landed = yes
+                    is_at_war = yes
+                    is_travelling = no
+                    NOT = { exists = involved_activity }
+                    wc_ai_portal_person_trigger = yes
+                    wc_ai_portal_distance_trigger = { DEST = scope:wc_portal_home }
+                    capital_province = {
+                        any_army_in_location = {
+                            is_army_in_siege = yes
+                            army_owner = { is_at_war_with = scope:wc_portal_court }
+                        }
+                    }
+                }
+                wc_ai_offer_portal_effect = { SCORE = 200 RANK = 1 DEST = scope:wc_portal_home }
+            }
+            every_courtier = { wc_ai_offer_return_portal_effect = yes }
+            every_courtier_away = { wc_ai_offer_return_portal_effect = yes }
+            if = {
+                limit = {
+                    any_in_list = { list = wc_portal_returnees count >= 2 }
+                    scope:caster = { has_unlocked_spell_rank_trigger = { SPELL = flag:create_portal SPELL_RANK = flag:rank_2 } }
+                }
+                if = {
+                    limit = { any_in_list = { list = wc_portal_returnees count >= 3 } }
+                    wc_ai_offer_portal_effect = { SCORE = 150 RANK = 2 DEST = scope:wc_portal_home }
+                }
+                else = { wc_ai_offer_portal_effect = { SCORE = 100 RANK = 2 DEST = scope:wc_portal_home } }
+            }
+        }
+    }
+    if = {
+        limit = {
+            has_unlocked_spell_rank_trigger = { SPELL = flag:create_portal SPELL_RANK = flag:rank_3 }
+            scope:wc_ai_army_side = { is_ai = yes is_at_war = yes }
+        }
+        scope:wc_ai_army_side = { wc_ai_plan_military_portal_effect = yes }
+    }
+}
+
+# Candidate scope. Break ties in favor of moving a group instead of one member.
+wc_ai_offer_portal_effect = {
+    save_temporary_scope_value_as = { name = wc_portal_offer_rank value = $RANK$ }
+    if = {
+        limit = {
+            OR = {
+                scope:wc_portal_best_score < $SCORE$
+                AND = { scope:wc_portal_best_score = $SCORE$ scope:wc_portal_offer_rank = 2 }
+            }
+        }
+        save_temporary_scope_value_as = { name = wc_portal_best_score value = $SCORE$ }
+        save_temporary_scope_value_as = { name = wc_portal_best_rank value = $RANK$ }
+        $DEST$ = { save_temporary_scope_as = wc_portal_best_destination }
+        save_temporary_scope_as = wc_portal_best_target
+    }
+}
+
+wc_ai_offer_travel_portal_effect = {
+    if = {
+        limit = {
+            is_travelling = yes
+            wc_ai_portal_person_trigger = yes
+            wc_portal_travel_trigger = yes
+            current_travel_plan = {
+                travel_plan_owner = { is_ai = yes }
+                NOT = { any_entourage_character = { is_ai = no } }
+            }
+            current_travel_plan.next_destination_province.barony = { save_temporary_scope_as = wc_portal_stop }
+            wc_ai_portal_distance_trigger = { DEST = scope:wc_portal_stop }
+        }
+        wc_ai_offer_portal_effect = { SCORE = $SCORE$ RANK = 1 DEST = current_travel_plan.next_destination_province.barony }
+    }
+}
+
+wc_ai_offer_return_portal_effect = {
+    if = {
+        limit = {
+            is_ruler = no
+            is_travelling = no
+            NOT = { exists = involved_activity }
+            exists = location
+            NOT = { is_in_list = wc_portal_returnees }
+            wc_ai_portal_distance_trigger = { DEST = scope:wc_portal_home }
+            wc_ai_portal_person_trigger = yes
+        }
+        add_to_temporary_list = wc_portal_returnees
+        if = {
+            limit = { has_court_position = court_caster_court_position }
+            wc_ai_offer_portal_effect = { SCORE = 100 RANK = 1 DEST = scope:wc_portal_home }
+        }
+        else_if = {
+            limit = { is_close_family_of = scope:wc_portal_court }
+            wc_ai_offer_portal_effect = { SCORE = 75 RANK = 1 DEST = scope:wc_portal_home }
+        }
+    }
+}
+
+wc_ai_apply_portal_plan_effect = {
+    remove_variable = spell_recipient
+    remove_variable = original_recipient
+    clear_variable_list = spell_targets_list
+    set_variable = { name = create_portal_destination value = scope:wc_portal_best_destination }
+    if = {
+        limit = { var:current_spell_rank = 2 }
+        ordered_in_list = {
+            list = wc_portal_returnees
+            max = 3
+            check_range_bounds = no
+            order_by = {
+                value = 0
+                if = { limit = { has_court_position = court_caster_court_position } add = 100 }
+                else_if = { limit = { is_close_family_of = scope:wc_portal_court } add = 75 }
+            }
+            scope:caster = { add_to_variable_list = { name = spell_targets_list target = prev } }
+        }
+    }
+    else = {
+        scope:wc_portal_best_target = { save_scope_as = spell_target }
+        set_variable = { name = spell_recipient value = scope:spell_target }
+        if = {
+            limit = { var:current_spell_rank = 3 }
+            set_variable = { name = original_recipient value = scope:spell_target.army_owner }
+        }
+    }
+}
+
+# Realm scope. Look only at armies and objectives in current wars. Keep the
+# departure list separate from destinations: a stack in battle can receive aid.
+wc_ai_plan_military_portal_effect = {
+    wc_ai_collect_portal_forces_effect = yes
+    every_war_ally = { wc_ai_collect_portal_forces_effect = yes }
+    if = {
+        limit = { any_in_list = { list = wc_portal_forces count >= 1 } }
+        every_war_enemy = {
+            every_army = {
+                limit = { army_owner = prev wc_ai_portal_siege_trigger = yes }
+                location.barony ?= {
+                    if = {
+                        limit = { this = scope:wc_ai_army_side.capital_barony }
+                        wc_ai_offer_landing_effect = { SCORE = 300 }
+                    }
+                    else = { wc_ai_offer_landing_effect = { SCORE = 200 } }
+                }
+            }
+        }
+        wc_ai_offer_reinforcements_effect = yes
+        every_war_ally = { wc_ai_offer_reinforcements_effect = yes }
+        every_character_war = {
+            limit = { is_attacker = scope:wc_ai_army_side }
+            casus_belli = {
+                every_target_title = {
+                    if = {
+                        limit = { tier <= tier_county }
+                        title_province ?= {
+                            if = {
+                                limit = { is_occupied = no }
+                                barony ?= { wc_ai_offer_landing_effect = { SCORE = 150 } }
+                            }
+                        }
+                    }
+                    else = {
+                        title_capital_county.title_province ?= {
+                            if = {
+                                limit = { is_occupied = no }
+                                barony ?= { wc_ai_offer_landing_effect = { SCORE = 150 } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+wc_ai_collect_portal_forces_effect = {
+    if = {
+        limit = {
+            is_ai = yes
+            wc_ai_army_owner_trigger = { TYPE = flag:friendly_army }
+        }
+        every_army = {
+            limit = {
+                army_owner = prev
+                is_army_in_siege = no
+                # The army trigger checks the commander's cooldown before a portal rank is selected.
+                wc_ai_valid_spell_army_trigger = { SPELL = flag:create_portal }
+            }
+            add_to_temporary_list = wc_portal_forces
+        }
+    }
+}
+
+wc_ai_offer_reinforcements_effect = {
+    every_army = {
+        limit = { army_owner = prev exists = location.barony }
+        if = {
+            limit = {
+                is_army_in_combat = yes
+                involved_combat_side = {
+                    is_combat_side_retreating = no
+                    is_combat_side_pursuing = no
+                    side_army_size < enemy_side.side_army_size
+                }
+            }
+            location.barony = { wc_ai_offer_landing_effect = { SCORE = 250 } }
+        }
+        else_if = {
+            limit = { is_army_in_combat = no army_owner != scope:wc_ai_army_side }
+            location.barony = { wc_ai_offer_landing_effect = { SCORE = 100 } }
+        }
+    }
+}
+
+# Barony scope. Compare the arriving force plus the friendly troops already
+# there with the opposition. Avoid unrelated battles and repeat moves.
+wc_ai_offer_landing_effect = {
+    if = {
+        limit = {
+            scope:wc_portal_best_score < $SCORE$
+            wc_ai_portal_landing_trigger = yes
+        }
+        save_temporary_scope_as = wc_portal_landing
+        title_province = {
+            save_temporary_scope_value_as = {
+                name = wc_portal_deficit
+                value = wc_ai_portal_landing_deficit
+            }
+        }
+        ordered_in_list = {
+            list = wc_portal_forces
+            limit = {
+                wc_ai_portal_distance_trigger = { DEST = scope:wc_portal_landing }
+                army_size > scope:wc_portal_deficit
+            }
+            position = 0
+            check_range_bounds = no
+            order_by = army_size
+            wc_ai_offer_portal_effect = { SCORE = $SCORE$ RANK = 3 DEST = scope:wc_portal_landing }
+        }
+    }
+}
+
+# A save started without debug mode may not have any of the diagnostic counters.
+wc_increment_ai_spell_stage_effect = {
+    if = {
+        limit = { has_global_variable = ai_spells_pre_cast_stage_$STAGE$ }
+        change_global_variable = { name = ai_spells_pre_cast_stage_$STAGE$ add = 1 }
+    }
+    else = {
+        set_global_variable = { name = ai_spells_pre_cast_stage_$STAGE$ value = 1 }
+    }
+}
