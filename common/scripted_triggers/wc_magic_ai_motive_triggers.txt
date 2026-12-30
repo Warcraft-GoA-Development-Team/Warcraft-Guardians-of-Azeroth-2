@@ -1,0 +1,287 @@
+﻿# wc_ai_spell_motive_value sets wc_motive_candidate. Never use root for the requester.
+# Title scope. Check the target and the initiator's position on the same title.
+wc_ai_motive_contested_title_trigger = {
+    tier >= scope:initiator.highest_held_title_tier
+    exists = holder
+    holder != scope:initiator
+    place_in_line_of_succession = {
+        target = scope:initiator
+        value <= wc_ai_motive_succession_limit
+    }
+}
+
+wc_ai_motive_succession_title_trigger = {
+    OR = {
+        holder = scope:wc_motive_candidate
+        current_heir ?= scope:wc_motive_candidate
+    }
+    wc_ai_motive_contested_title_trigger = yes
+}
+
+# Initiator scope. Apply personality and opinion checks before walking title lists.
+wc_ai_motive_succession_trigger = {
+    ai_greed >= low_positive_ai_value
+    OR = {
+        opinion = { target = scope:wc_motive_candidate value <= medium_negative_opinion }
+        AND = {
+            ai_greed >= medium_positive_ai_value
+            opinion = { target = scope:wc_motive_candidate value <= low_negative_opinion }
+        }
+        AND = {
+            ai_greed >= high_positive_ai_value
+            ai_compassion < 0
+            opinion = { target = scope:wc_motive_candidate value <= low_positive_opinion }
+        }
+        AND = {
+            ai_greed >= very_high_positive_ai_value
+            ai_compassion <= high_negative_ai_value
+            opinion = { target = scope:wc_motive_candidate value <= medium_positive_opinion }
+        }
+        AND = {
+            ai_greed >= very_high_positive_ai_value
+            ai_compassion <= very_high_negative_ai_value
+            has_trait = sadistic
+        }
+    }
+    scope:wc_motive_candidate = {
+        NOR = {
+            has_opinion_modifier = { modifier = received_title_county target = scope:initiator }
+            has_opinion_modifier = { modifier = received_title_duchy target = scope:initiator }
+            has_opinion_modifier = { modifier = received_title_kingdom target = scope:initiator }
+            has_opinion_modifier = { modifier = received_title_empire target = scope:initiator }
+        }
+    }
+    OR = {
+        any_heir_title = { wc_ai_motive_succession_title_trigger = yes }
+        any_pretender_title = { wc_ai_motive_succession_title_trigger = yes }
+    }
+}
+
+wc_ai_motive_paranoid_claims_trigger = {
+    has_trait = paranoid
+    ai_compassion <= low_negative_ai_value
+    ai_rationality <= 0
+}
+
+wc_ai_motive_tax_vassal_trigger = {
+    government_has_flag = government_is_clan
+    is_ruler = yes
+    top_liege != this
+    exists = liege
+}
+
+# Candidate scope. Only the faction beneficiary qualifies without paranoia.
+wc_ai_motive_claimant_trigger = {
+    scope:initiator = {
+        is_landed = yes
+        primary_title.tier >= tier_duchy
+        OR = {
+            any_targeting_faction = {
+                faction_type = claimant_faction
+                special_character ?= scope:wc_motive_candidate
+            }
+            AND = {
+                wc_ai_motive_paranoid_claims_trigger = yes
+                scope:wc_motive_candidate = { any_claim = { holder ?= scope:initiator } }
+            }
+        }
+    }
+}
+
+wc_ai_motive_collector_trigger = {
+    scope:initiator = {
+        ai_greed >= low_positive_ai_value
+        wc_ai_motive_tax_vassal_trigger = yes
+        liege = {
+            any_tax_collector = {
+                this = scope:wc_motive_candidate
+                any_tax_collector_vassal = { this = scope:initiator }
+                tax_collector_aptitude = { target = clan_tax_slot value >= wc_ai_motive_tax_aptitude }
+            }
+        }
+    }
+}
+
+# Candidate scope. Only the initiator's personality and relations can justify the order.
+wc_ai_motive_personal_trigger = {
+    OR = {
+        AND = {
+            has_relation_nemesis = scope:initiator
+            scope:initiator = { ai_honor <= medium_positive_ai_value }
+        }
+        AND = {
+            has_relation_rival = scope:initiator
+            scope:initiator = { ai_honor <= low_positive_ai_value }
+        }
+        AND = {
+            is_consort_of = scope:initiator
+            scope:initiator = { ai_compassion <= 0 }
+            exposed_cheating_on_spouse_trigger = { SPOUSE = scope:initiator }
+        }
+        AND = {
+            scope:initiator.liege ?= this
+            tyranny >= medium_tyranny
+            scope:initiator = {
+                highest_held_title_tier > tier_barony
+                ai_rationality >= medium_positive_ai_value
+                opinion = { target = scope:wc_motive_candidate value <= high_negative_opinion }
+            }
+        }
+        AND = {
+            is_spouse_of = scope:initiator
+            is_ai = yes
+            fertility < wc_ai_motive_fertility
+            scope:initiator = {
+                ai_honor <= 0
+                ai_compassion <= 0
+                is_playable_character = yes
+                fertility > wc_ai_motive_fertility
+                NOT = { any_child = { is_heir_of = scope:initiator } }
+            }
+        }
+        wc_ai_motive_claimant_trigger = yes
+        wc_ai_motive_collector_trigger = yes
+        scope:initiator = { wc_ai_motive_succession_trigger = yes }
+    }
+}
+
+wc_ai_motive_feud_trigger = {
+    exists = house
+    exists = scope:initiator.house
+    house != scope:initiator.house
+    house = {
+        any_house_relation = {
+            has_house_relation_level = feud
+            any_relation_house = { this = scope:initiator.house }
+        }
+    }
+}
+
+# The harmed requester has the opinion modifier toward the actual previous caster.
+wc_ai_motive_revenge_trigger = {
+    scope:initiator = {
+        ai_vengefulness > 0
+        has_opinion_modifier = { modifier = wc_casted_harmful_spell target = scope:wc_motive_candidate }
+    }
+}
+
+# Each dark faith imposes its own constraint. In another realm the opposite
+# character must rule the neighboring realm, not merely serve in its court.
+wc_ai_motive_fanaticism_trigger = {
+    faith != scope:initiator.faith
+    OR = {
+        evil_public_religion_trigger = yes
+        scope:initiator = { evil_public_religion_trigger = yes }
+    }
+    is_pool_guest = no
+    scope:initiator = { is_pool_guest = no }
+    exists = top_liege
+    exists = scope:initiator.top_liege
+    OR = {
+        top_liege = scope:initiator.top_liege
+        AND = {
+            OR = {
+                AND = { is_landed = yes is_independent_ruler = yes }
+                scope:initiator = { evil_public_religion_trigger = no }
+            }
+            OR = {
+                scope:initiator = { is_landed = yes is_independent_ruler = yes }
+                evil_public_religion_trigger = no
+            }
+            scope:initiator.top_liege = {
+                any_neighboring_top_liege_realm_owner = { this = scope:wc_motive_candidate.top_liege }
+            }
+        }
+    }
+}
+
+wc_ai_motive_close_aid_trigger = {
+    OR = {
+        this = scope:initiator
+        is_close_family_of = scope:initiator
+        is_spouse_of = scope:initiator
+        has_relation_friend = scope:initiator
+        has_relation_best_friend = scope:initiator
+    }
+}
+
+wc_ai_motive_service_aid_trigger = {
+    OR = {
+        is_courtier_of = scope:initiator
+        is_vassal_of = scope:initiator
+        is_allied_in_war = scope:initiator
+        AND = {
+            is_pool_guest = no
+            scope:initiator = { is_pool_guest = no }
+            is_in_the_same_court_as = scope:initiator
+        }
+    }
+}
+
+# The ordinary picker has already checked spell eligibility (including heal
+# rank and removable modifiers) and the target's stack limit. Do not iterate
+# the whole spell modifier catalogue again for every eligible patient.
+wc_ai_motive_useful_aid_trigger = {
+    trigger_if = {
+        limit = { scope:caster.var:current_spell_name = flag:cauterize_wound }
+        OR = { target_has_injury_trigger = yes target_has_magic_injury_trigger = yes }
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:invigorate }
+        target_has_injury_trigger = yes
+    }
+    trigger_else_if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_spell_name = flag:mania
+                scope:caster.var:current_spell_name = flag:expulsion
+            }
+        }
+        target_has_psych_illness_trigger = yes
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:shadow_bulwark }
+        NOT = { has_character_modifier = wc_shadow_bulwark_modifier }
+    }
+    trigger_else = { always = yes }
+}
+
+# Resurrection is the only ordinary choice that accepts a dead recipient.
+# The spell's own eligibility check still applies to every family member.
+wc_ai_motive_resurrection_trigger = {
+    OR = {
+        scope:caster.var:current_spell_name = flag:raise_dead
+        scope:caster.var:current_spell_name = flag:supreme_raise_dead
+    }
+    is_close_or_extended_family_of = scope:initiator
+}
+
+# Neutral magic needs an explicit task. Portal routes and Seduction use
+# separate pickers and do not enter this character / title-owner filter.
+wc_ai_motive_task_trigger = {
+    trigger_if = {
+        limit = { scope:caster.var:current_spell_name = flag:backdraft }
+        OR = {
+            is_at_war_with = scope:initiator
+            any_liege_or_above = { is_at_war_with = scope:initiator }
+        }
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:clone_magic }
+        # The school filter has already found a positive spell modifier.
+        this != scope:caster
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:salvation }
+        OR = {
+            wc_ai_motive_close_aid_trigger = yes
+            wc_ai_motive_service_aid_trigger = yes
+            has_relation_soulmate = scope:initiator
+        }
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:supreme_raise_dead }
+        this = scope:caster
+    }
+    trigger_else = { always = no }
+}

@@ -38,7 +38,63 @@ wc_ai_spell_power_adjustment = {
     }
 }
 
-# Only compare status, relations, military power and recent targets when there is a choice.
+# Ordinary AI character choices only. Evaluate AFTER the spell, rank,
+# removable effects, stack limits and the initiator's motive have been checked.
+wc_ai_character_score_threshold = 50
+wc_ai_character_utility_value = {
+    value = 10
+    if = {
+        limit = { is_alive = yes }
+        if = {
+            limit = { wc_ai_urgent_spell_target_trigger = yes }
+            add = 20
+        }
+        else_if = {
+            # A legal Mana Tap near the lower bound may yield very little.
+            limit = { scope:caster.var:current_spell_name = flag:mana_tap wc_current_mana_percent_value < 0.4 }
+            subtract = 10
+        }
+    }
+}
+
+# R is the requester's opinion of this person. Do not query opinion of the dead.
+wc_ai_character_opinion_value = {
+    value = 0
+    if = {
+        limit = {
+            is_alive = yes
+            this != scope:initiator
+            OR = {
+                wc_ai_spell_hostile_to_candidate_trigger = yes
+                wc_ai_spell_helpful_to_candidate_trigger = yes
+            }
+        }
+        save_temporary_scope_as = wc_ai_opinion_target
+        add = { value = "scope:initiator.opinion(scope:wc_ai_opinion_target)" }
+        min = -100
+        max = 100
+        divide = 5
+        if = {
+            limit = { wc_ai_spell_hostile_to_candidate_trigger = yes }
+            multiply = -1
+        }
+    }
+}
+
+# The picker supplies M and U for this candidate only. No status, player,
+# proximity or legacy preference bonuses enter this score.
+wc_ai_character_score_value = {
+    value = scope:wc_ai_candidate_m
+    add = scope:wc_ai_candidate_u
+    add = wc_ai_character_opinion_value
+    if = {
+        limit = { scope:caster.var:last_casted_character ?= this }
+        subtract = 1000
+    }
+    subtract = wc_ai_spell_competition_penalty
+}
+
+# Legacy preferences for title owners and special selection modes.
 wc_ai_spell_target_preference = {
 
     value = 0 # Why should I pick this character?
@@ -47,25 +103,7 @@ wc_ai_spell_target_preference = {
     # Spell state, self targeting and cast history belong to the caster.
     # save_temporary_opinion_value_as = { name = target_opinion target = scope:initiator }
     if = {
-        limit = {
-            OR = {
-                scope:caster = {
-                    has_variable = spell_is_harmful
-                    # Haste uses the recipient-specific branches below.
-                    NOT = { var:current_spell_name = flag:haste }
-                }
-                AND = {
-                    scope:caster.var:current_spell_name = flag:death_coil
-                    NOT = { has_trait = being_undead }
-                }
-                AND = {
-                    scope:caster != this
-                    spell_is_harmful_trigger_not_self = {
-                        SPELL = scope:caster.var:current_spell_name
-                    }
-                }
-            }
-        }
+        limit = { wc_ai_spell_hostile_to_candidate_trigger = yes }
 
         add = "opinion(scope:initiator)"
         multiply = -3
@@ -232,23 +270,7 @@ wc_ai_spell_target_preference = {
         }
     }
     else_if = {
-        limit = {
-            OR = {
-                scope:caster = {
-                    has_variable = spell_is_helpful
-                }
-                AND = {
-                    scope:caster.var:current_spell_name = flag:death_coil
-                    has_trait = being_undead
-                }
-                AND = {
-                    scope:caster = this
-                    spell_is_helpful_trigger_self = {
-                        SPELL = scope:caster.var:current_spell_name
-                    }
-                }
-            }
-        }
+        limit = { wc_ai_spell_helpful_to_candidate_trigger = yes }
         add = "opinion(scope:initiator)"
         multiply = 3
         if = {
@@ -778,12 +800,13 @@ wc_ai_seduction_score = {
         limit = { has_relation_rival = scope:wc_seduction_master }
         add = 50
     }
+    save_temporary_scope_as = wc_ai_seduction_candidate
     if = {
-        limit = { opinion = { target = scope:wc_seduction_master value < 0 } }
-        subtract = "opinion(scope:wc_seduction_master)"
+        limit = { scope:wc_seduction_master = { opinion = { target = scope:wc_ai_seduction_candidate value < 0 } } }
+        subtract = "scope:wc_seduction_master.opinion(scope:wc_ai_seduction_candidate)"
     }
     else_if = {
-        limit = { opinion = { target = scope:wc_seduction_master value >= 100 } }
+        limit = { scope:wc_seduction_master = { opinion = { target = scope:wc_ai_seduction_candidate value >= 100 } } }
         subtract = 100
     }
     subtract = wc_ai_spell_competition_penalty
@@ -863,32 +886,14 @@ wc_ai_spell_competition_penalty = {
 wc_ai_territory_side_value = {
     value = 0
     if = {
-        limit = {
-            OR = {
-                scope:caster = { has_variable = spell_is_helpful }
-                scope:caster.var:current_spell_name = flag:blessed_bastion
-                AND = {
-                    scope:caster.var:current_spell_name = flag:consecration
-                    OR = {
-                        holder = scope:caster
-                        holder.liege ?= scope:caster
-                        holder.top_liege ?= scope:caster
-                    }
-                }
-            }
-        }
+        limit = { exists = holder holder = { wc_ai_spell_helpful_to_candidate_trigger = yes } }
         if = {
             limit = { holder = { wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_territory_side } } }
             add = 30
         }
     }
     else_if = {
-        limit = {
-            OR = {
-                scope:caster = { has_variable = spell_is_harmful }
-                scope:caster.var:current_spell_name = flag:consecration
-            }
-        }
+        limit = { exists = holder holder = { wc_ai_spell_hostile_to_candidate_trigger = yes } }
         if = {
             limit = { holder = { wc_ai_territory_friendly_trigger = yes } }
             # Duchies count friendly fire county by county below.
@@ -958,7 +963,7 @@ wc_ai_territory_value = {
             limit = { exists = holder }
             if = {
                 limit = {
-                    scope:caster = { has_variable = spell_is_harmful }
+                    holder = { wc_ai_spell_hostile_to_candidate_trigger = yes }
                     holder = { wc_ai_territory_friendly_trigger = yes }
                 }
                 subtract = 30
