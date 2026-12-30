@@ -42,6 +42,13 @@ wc_valid_ai_spell_roles_trigger = {
     trigger_else = { always = no }
 }
 
+# Hiring and task choice depend on learned spells, not temporary casting restrictions.
+wc_court_caster_knows_spells_trigger = {
+    has_variable_list = known_spells
+    has_variable = known_spells_count
+    var:known_spells_count > 0
+}
+
 # The registry tracks knowledge only. Availability can change while a roll is pending.
 wc_ai_has_spell_order_trigger = {
     has_court_position = court_caster_court_position
@@ -127,6 +134,248 @@ wc_ai_spell_attempt_ready_trigger = {
     }
 }
 
+# Special pickers and launch validation also run outside the per-selection cache.
+wc_ai_spell_hostile_to_candidate_trigger = {
+    trigger_if = {
+        limit = { scope:caster = { OR = { has_variable = spell_is_harmful has_variable = spell_is_helpful } } }
+        wc_spell_recipient_impact_trigger = {
+            SPELL = scope:caster.var:current_spell_name CASTER = scope:caster CACHED = yes KIND = harmful
+        }
+    }
+    trigger_else = {
+        wc_spell_recipient_impact_trigger = {
+            SPELL = scope:caster.var:current_spell_name CASTER = scope:caster CACHED = no KIND = harmful
+        }
+    }
+}
+
+wc_ai_spell_helpful_to_candidate_trigger = {
+    trigger_if = {
+        limit = { scope:caster = { OR = { has_variable = spell_is_harmful has_variable = spell_is_helpful } } }
+        wc_spell_recipient_impact_trigger = {
+            SPELL = scope:caster.var:current_spell_name CASTER = scope:caster CACHED = yes KIND = helpful
+        }
+    }
+    trigger_else = {
+        wc_spell_recipient_impact_trigger = {
+            SPELL = scope:caster.var:current_spell_name CASTER = scope:caster CACHED = no KIND = helpful
+        }
+    }
+}
+
+# Candidate scope. Recurring treatment is allowed only for a matching condition.
+# Maintenance buffs (including Soothing Waters) still take the repeat penalty.
+wc_ai_repeat_penalty_trigger = {
+    scope:caster.var:last_casted_character ?= this
+    trigger_if = {
+        limit = { scope:caster = { wc_selected_spell_is_ranked_heal_trigger = yes } }
+        save_temporary_scope_as = wc_repeat_patient
+        scope:caster = {
+            NOT = {
+                wc_healing_rank_allows_target_trigger = {
+                    SPELL = var:current_spell_name RANK_VALUE = var:current_spell_rank TARGET = scope:wc_repeat_patient
+                }
+            }
+        }
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:cauterize_wound }
+        NOR = { target_has_injury_trigger = yes target_has_magic_injury_trigger = yes }
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:invigorate }
+        target_has_injury_trigger = no
+    }
+    trigger_else = { always = yes }
+}
+
+# Reject healthy patients before a range check or a trait iterator.
+wc_ai_possible_ailment_trigger = {
+    is_alive = yes
+    OR = {
+        has_trait_with_flag = injury
+        has_trait_with_flag = major_injury
+        has_trait_with_flag = magic_injury
+        has_trait_with_flag = illness
+        has_trait_with_flag = debilitating_illness
+        has_trait_with_flag = magic_illness
+        has_trait_with_flag = poison
+        has_trait_with_flag = magic_curse
+    }
+}
+
+# Ordinary AI heals only. Defer the exact rank until each unique patient is scored.
+# The spell's general eligibility includes range and the union of treatable conditions.
+wc_ai_possible_patient_trigger = {
+    exists = $CLASS$
+    $TARGET$ ?= { wc_ai_possible_ailment_trigger = yes }
+    satisfy_spell_triggers_character = { SPELL = $SPELL$ TARGET = $TARGET$ }
+}
+
+# A valid heal is urgent only if this rank can address the serious condition.
+wc_ai_urgent_spell_target_trigger = {
+    trigger_if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_spell_name = flag:cauterize_wound
+                scope:caster.var:current_spell_name = flag:invigorate
+                AND = {
+                    scope:caster.var:current_spell_rank = 1
+                    OR = {
+                        scope:caster.var:current_spell_name = flag:flash_of_light
+                        scope:caster.var:current_spell_name = flag:coagulation
+                        scope:caster.var:current_spell_name = flag:stonemend
+                    }
+                }
+            }
+        }
+        OR = {
+            has_trait = wounded_2
+            has_trait = wounded_3
+            has_trait = maimed
+            AND = {
+                scope:caster.var:current_spell_name = flag:cauterize_wound
+                target_has_magic_injury_trigger = yes
+            }
+        }
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:flash_of_light }
+        OR = {
+            AND = { scope:caster.var:current_spell_rank = 2 target_has_magic_injury_trigger = yes }
+            AND = {
+                scope:caster.var:current_spell_rank = 3
+                OR = { target_has_major_illness_trigger = yes target_has_magic_illness_trigger = yes }
+            }
+        }
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:natures_cure }
+        OR = {
+            AND = { scope:caster.var:current_spell_rank = 1 target_has_poison_trigger = yes }
+            scope:caster.var:current_spell_rank = 2
+            AND = { scope:caster.var:current_spell_rank = 3 target_has_magic_illness_trigger = yes }
+        }
+    }
+    trigger_else_if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_spell_name = flag:coagulation
+                scope:caster.var:current_spell_name = flag:stonemend
+            }
+        }
+        OR = {
+            AND = { scope:caster.var:current_spell_rank = 2 target_has_poison_trigger = yes }
+            scope:caster.var:current_spell_rank = 3
+        }
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:rebuke }
+        any_in_list = {
+            variable = current_spells_casting
+            NOR = { spell_is_ritual_trigger = { SPELL = this } this = flag:rebuke }
+        }
+    }
+    trigger_else = { always = no }
+}
+
+# Strict comparisons retain the first source on an exact tie.
+wc_ai_better_character_pick_trigger = {
+    trigger_if = {
+        limit = { exists = scope:wc_ai_pick_$SLOT$ }
+        OR = {
+            scope:wc_ai_candidate_s > scope:wc_ai_score_$SLOT$
+            AND = {
+                scope:wc_ai_candidate_s = scope:wc_ai_score_$SLOT$
+                scope:wc_ai_candidate_u > scope:wc_ai_utility_$SLOT$
+            }
+        }
+    }
+    trigger_else = { always = yes }
+}
+
+# Ordinary recommendations have already passed the class filter. Family
+# lists can contain the dead, so resurrection must validate the exact spell.
+wc_ai_spell_candidate_available_trigger = {
+    trigger_if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_target_type = flag:title
+                scope:caster.var:current_target_type = flag:title_list
+            }
+        }
+        is_landed = yes
+    }
+    trigger_else = {
+        NOT = { has_trait = ice_block }
+        NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+        trigger_if = {
+            limit = { scope:caster.var:current_target_type = flag:character }
+            # Ranks that grant troops cannot bypass the shared cooldown
+            # when the old spell-specific penalty is no longer used.
+            NAND = {
+                exists = scope:wc_ai_pick_count
+                has_character_flag = elemental_maa_cooldown
+                scope:caster.var:current_spell_rank >= 2
+                spell_summons_maa_trigger = { SPELL = scope:caster.var:current_spell_name }
+            }
+            wc_ai_elemental_summon_conflict_trigger = no
+            wc_ai_heal_conflict_trigger = no
+            trigger_if = {
+                limit = {
+                    OR = {
+                        scope:caster.var:current_spell_name = flag:raise_dead
+                        scope:caster.var:current_spell_name = flag:supreme_raise_dead
+                    }
+                }
+                save_temporary_scope_as = wc_resurrection_candidate
+                scope:caster = {
+                    satisfy_spell_triggers_character = {
+                        SPELL = var:current_spell_name TARGET = scope:wc_resurrection_candidate
+                    }
+                }
+            }
+            trigger_else = { always = yes }
+        }
+        trigger_else = {
+            save_temporary_scope_as = wc_ai_candidate
+            scope:caster = {
+                NOT = { is_target_in_variable_list = { name = spell_targets_list target = scope:wc_ai_candidate } }
+            }
+        }
+    }
+}
+
+# After mechanical eligibility, before sorting. Learning and cooldown
+# manipulation do not target the character. Mandatory self casts need no motive.
+wc_ai_spell_target_allowed_trigger = {
+    trigger_if = {
+        limit = {
+            scope:caster = {
+                wc_automated_spell_trigger = yes
+                wc_ai_selecting_cast_trigger = yes
+            }
+        }
+        exists = scope:initiator
+        scope:initiator = { is_alive = yes }
+        trigger_if = {
+            limit = { exists = scope:wc_ai_territory_side }
+            wc_ai_owner_has_title_task_trigger = yes
+        }
+        trigger_else_if = {
+            limit = {
+                this = scope:caster
+                spell_target_is_only_self_trigger = { SPELL = scope:caster.var:current_spell_name }
+            }
+            always = yes
+        }
+        trigger_else = {
+            save_temporary_scope_value_as = { name = wc_ai_candidate_m value = wc_ai_spell_motive_value }
+            scope:wc_ai_candidate_m > 0
+        }
+    }
+    trigger_else = { always = yes }
+}
 
 wc_salvation_trigger = {
     trigger_if = {
@@ -427,6 +676,199 @@ wc_ai_territory_enemy_trigger = {
     }
 }
 
+# Title relief applies to the requester's realm and actual allies.
+wc_ai_territory_aid_side_trigger = {
+    NOT = { wc_ai_territory_enemy_trigger = yes }
+    OR = {
+        wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_territory_side }
+        is_allied_to = scope:wc_ai_territory_side
+        is_allied_in_war = scope:wc_ai_territory_side
+        any_liege_or_above = {
+            OR = {
+                is_allied_to = scope:wc_ai_territory_side
+                is_allied_in_war = scope:wc_ai_territory_side
+            }
+        }
+    }
+}
+
+# Character scope. Reject the wrong side before looking through its titles.
+wc_ai_territory_owner_trigger = {
+    is_alive = yes
+    is_landed = yes
+    trigger_if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_spell_name = flag:backdraft
+                wc_ai_spell_hostile_to_candidate_trigger = yes
+            }
+        }
+        this != scope:initiator
+        this != scope:caster
+        wc_ai_territory_enemy_trigger = yes
+        wc_ai_territory_friendly_trigger = no
+    }
+    trigger_else = {
+        wc_ai_spell_helpful_to_candidate_trigger = yes
+        wc_ai_territory_aid_side_trigger = yes
+    }
+}
+
+# County scope. A war with the owner is insufficient on its own. Require
+# a siege by our side or a claim on this area in that same war.
+wc_ai_objective_county_trigger = {
+    exists = holder
+    holder = { wc_ai_territory_enemy_trigger = yes wc_ai_territory_friendly_trigger = no }
+    save_temporary_scope_as = wc_ai_objective_county
+    OR = {
+        any_county_province = {
+            any_army_in_location = {
+                is_army_in_siege = yes
+                army_owner ?= {
+                    OR = {
+                        this = scope:wc_ai_territory_side
+                        is_allied_in_war = scope:wc_ai_territory_side
+                    }
+                    NOT = { is_at_war_with = scope:wc_ai_territory_side }
+                }
+            }
+        }
+        scope:wc_ai_territory_side = {
+            any_character_war = {
+                save_temporary_scope_as = wc_ai_objective_war
+                casus_belli ?= {
+                    any_target_title = {
+                        OR = {
+                            this = scope:wc_ai_objective_county
+                            is_de_jure_liege_or_above_target = scope:wc_ai_objective_county
+                        }
+                    }
+                }
+                scope:wc_ai_objective_county.holder = {
+                    OR = {
+                        wc_ai_opposing_war_participant_trigger = yes
+                        any_liege_or_above = { wc_ai_opposing_war_participant_trigger = yes }
+                    }
+                }
+            }
+        }
+    }
+}
+
+wc_ai_opposing_war_participant_trigger = {
+    save_temporary_scope_as = wc_ai_war_participant
+    scope:wc_ai_objective_war = {
+        OR = {
+            AND = { is_attacker = scope:wc_ai_territory_side is_defender = scope:wc_ai_war_participant }
+            AND = { is_defender = scope:wc_ai_territory_side is_attacker = scope:wc_ai_war_participant }
+        }
+    }
+}
+
+wc_ai_county_benefit_trigger = {
+    trigger_if = {
+        limit = {
+            OR = {
+                scope:caster.var:current_spell_name = flag:wildgrowth
+                scope:caster.var:current_spell_name = flag:vernal_solstice
+            }
+        }
+        prosperity_level < max_prosperity_level
+    }
+    trigger_else = { always = yes }
+}
+
+# Title scope. Check the actual holder as well as the recommended ruler.
+# Area effects must reach a qualifying county in the duchy.
+wc_ai_title_task_trigger = {
+    exists = holder
+    holder = {
+        wc_ai_territory_owner_trigger = yes
+        wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_title_owner }
+    }
+    trigger_if = {
+        limit = { scope:caster.var:current_spell_name = flag:backdraft }
+        # The holder is already on the opposite side of an active war.
+        always = yes
+    }
+    trigger_else_if = {
+        limit = { holder = { wc_ai_spell_hostile_to_candidate_trigger = yes } }
+        trigger_if = {
+            limit = { tier = tier_duchy }
+            any_de_jure_county = {
+                holder ?= { wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_title_owner } }
+                wc_ai_objective_county_trigger = yes
+            }
+        }
+        trigger_else_if = {
+            limit = { tier = tier_barony }
+            county = { wc_ai_objective_county_trigger = yes }
+        }
+        trigger_else = { wc_ai_objective_county_trigger = yes }
+    }
+    trigger_else = {
+        trigger_if = {
+            limit = { scope:caster.var:current_spell_name = flag:arcane_dome }
+            scope:wc_ai_territory_side = { is_at_war = yes }
+        }
+        trigger_else = { always = yes }
+        # The benefit must be applicable here: building space, an available
+        # local modifier, or actual territory to protect in an area spell.
+        trigger_if = {
+            limit = { tier = tier_duchy }
+            any_de_jure_county = {
+                holder ?= {
+                    wc_ai_territory_in_realm_trigger = { RULER = scope:wc_ai_title_owner }
+                    wc_ai_territory_aid_side_trigger = yes
+                }
+                wc_ai_county_benefit_trigger = yes
+            }
+        }
+        trigger_else_if = {
+            limit = { tier = tier_barony }
+            exists = title_province
+            county = { wc_ai_county_benefit_trigger = yes }
+        }
+        trigger_else = { tier = tier_county wc_ai_county_benefit_trigger = yes }
+    }
+    NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+}
+
+# Character scope. Stop at the first viable holding. Only the best three
+# owners will actually build the full title list and roll its original weights.
+wc_ai_owner_has_title_task_trigger = {
+    wc_ai_territory_owner_trigger = yes
+    save_temporary_scope_as = wc_ai_title_owner
+    trigger_if = {
+        limit = {
+            spell_target_title_subtype_province_trigger = {
+                SPELL = scope:caster.var:current_spell_name RANK_VALUE = scope:caster.var:current_spell_rank
+            }
+        }
+        any_sub_realm_barony = {
+            satisfy_spell_triggers_barony = { SPELL = scope:caster.var:current_spell_name }
+            wc_ai_title_task_trigger = yes
+        }
+    }
+    trigger_else_if = {
+        limit = {
+            spell_target_title_subtype_county_trigger = {
+                SPELL = scope:caster.var:current_spell_name RANK_VALUE = scope:caster.var:current_spell_rank
+            }
+        }
+        any_sub_realm_county = {
+            wc_spell_county_target_trigger = { SPELL = scope:caster.var:current_spell_name }
+            wc_ai_title_task_trigger = yes
+        }
+    }
+    trigger_else = {
+        any_sub_realm_duchy = {
+            wc_spell_duchy_target_trigger = { SPELL = scope:caster.var:current_spell_name CASTER = scope:caster }
+            wc_ai_title_task_trigger = yes
+        }
+    }
+}
+
 wc_ai_army_target_type_trigger = {
     OR = {
         $TYPE$ = flag:army
@@ -501,6 +943,236 @@ wc_ai_valid_spell_army_trigger = {
         }
         NOT = { army_commander ?= { has_character_flag = recently_teleported } }
     }
+}
+
+wc_ai_special_spell_motive_trigger = {
+    trigger_if = {
+        limit = { scope:caster = { wc_automated_spell_trigger = yes wc_ai_selecting_cast_trigger = yes } }
+        wc_ai_spell_motive_value > 0
+    }
+    trigger_else = { always = yes }
+}
+
+# Seduction serves the living summoner. Council membership alone is not
+# a task. A political relationship needs a grievance from the master.
+wc_ai_seduction_interest_trigger = {
+    wc_ai_can_seduce_target_trigger = yes
+    this != scope:initiator
+    scope:wc_seduction_master = { is_alive = yes }
+    scope:caster = { has_relation_summoner = scope:wc_seduction_master }
+    save_temporary_scope_as = wc_ai_seduction_candidate
+    scope:caster = { in_diplomatic_range_trigger = { target = scope:wc_ai_seduction_candidate } }
+    OR = {
+        has_hook = scope:wc_seduction_master
+        is_at_war_with = scope:wc_seduction_master
+        AND = {
+            has_relation_nemesis = scope:wc_seduction_master
+            scope:wc_seduction_master = { ai_honor <= medium_positive_ai_value }
+        }
+        AND = {
+            has_relation_rival = scope:wc_seduction_master
+            scope:wc_seduction_master = { ai_honor <= low_positive_ai_value }
+        }
+        AND = {
+            OR = {
+                scope:wc_seduction_master.liege ?= this
+                is_powerful_vassal_of = scope:wc_seduction_master
+                is_councillor_of = scope:wc_seduction_master
+            }
+            scope:wc_seduction_master = { opinion = { target = scope:wc_ai_seduction_candidate value < 0 } }
+        }
+    }
+    trigger_if = {
+        limit = { wc_ai_spell_hostile_to_candidate_trigger = yes }
+        wc_ai_spell_motive_value > 0
+    }
+    trigger_else = { always = yes }
+}
+
+# Character scope. Repeat the specific checks on the actual recipient.
+# A compulsory self cast has no social test; a corpse still needs family
+# eligibility and the resurrection spell's own mechanical checks.
+wc_ai_final_character_trigger = {
+    save_temporary_scope_as = wc_ai_final_person
+    trigger_if = {
+        limit = { spell_target_is_only_self_trigger = { SPELL = scope:caster.var:current_spell_name } }
+        this = scope:caster
+        is_alive = yes
+    }
+    trigger_else_if = {
+        limit = { scope:caster.var:current_spell_name = flag:seduction }
+        wc_ai_seduction_interest_trigger = yes
+    }
+    trigger_else = {
+        OR = {
+            is_alive = yes
+            wc_ai_motive_resurrection_trigger = yes
+        }
+        NOT = { has_trait = ice_block }
+        NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+        trigger_if = {
+            limit = { scope:caster.var:current_target_type = flag:character_list }
+            # The common start trigger only tests whether any member is legal.
+            scope:caster = {
+                satisfy_spell_triggers_character = { SPELL = var:current_spell_name TARGET = scope:wc_ai_final_person }
+            }
+        }
+        trigger_else_if = {
+            limit = { scope:caster.var:current_spell_name = flag:crimson_binding }
+            wc_ai_crimson_binding_candidate_trigger = yes
+        }
+        trigger_else_if = {
+            limit = { scope:caster.var:current_spell_name = flag:improved_body }
+            wc_ai_improved_body_candidate_trigger = yes
+        }
+        trigger_else_if = {
+            limit = { scope:caster.var:current_spell_name = flag:mind_blast }
+            scope:caster = {
+                satisfy_spell_triggers_character = { SPELL = flag:mind_blast TARGET = scope:wc_ai_final_person }
+            }
+        }
+        trigger_else = {
+            scope:caster = {
+                satisfy_spell_in_class_triggers_character_gui = {
+                    SPELL = var:current_spell_name TARGET = scope:wc_ai_final_person CLASS = var:current_spell_class
+                }
+            }
+        }
+        wc_ai_spell_motive_value > 0
+    }
+}
+
+# Army scope. Allied stacks must actually be on a common operation.
+# An army in combat in an unrelated war is never a valid allied target.
+wc_ai_army_task_trigger = {
+    exists = army_owner
+    exists = scope:wc_ai_army_side
+    trigger_if = {
+        limit = { army_owner = { is_at_war_with = scope:wc_ai_army_side } }
+        NOT = { scope:caster.var:current_target_type = flag:friendly_army }
+    }
+    trigger_else_if = {
+        limit = { army_owner = scope:wc_ai_army_side }
+        NOT = { scope:caster.var:current_target_type = flag:enemy_army }
+    }
+    trigger_else = {
+        army_owner = { is_allied_in_war = scope:wc_ai_army_side }
+        trigger_if = {
+            limit = { is_army_in_combat = yes }
+            involved_combat_side.combat.combat_war ?= {
+                OR = { is_attacker = scope:wc_ai_army_side is_defender = scope:wc_ai_army_side }
+            }
+        }
+        trigger_else_if = {
+            limit = { is_army_in_siege = yes }
+            location.county.holder ?= {
+                OR = {
+                    is_at_war_with = scope:wc_ai_army_side
+                    any_liege_or_above = { is_at_war_with = scope:wc_ai_army_side }
+                }
+            }
+        }
+        trigger_else = {
+            OR = {
+                scope:caster.var:current_spell_name = flag:create_portal
+                location = {
+                    any_army_in_location = { army_owner ?= scope:wc_ai_army_side }
+                }
+            }
+        }
+    }
+}
+
+# Caster scope, only at launch. Never called by player orders or active casts.
+wc_ai_final_target_trigger = {
+    trigger_if = {
+        limit = { wc_automated_spell_trigger = yes wc_ai_selecting_cast_trigger = yes }
+        exists = scope:initiator
+        scope:initiator = { is_alive = yes }
+        trigger_if = {
+            limit = { wc_ai_army_target_type_trigger = { TYPE = var:current_target_type } }
+            exists = scope:wc_ai_army_side
+            exists = var:spell_recipient.army_owner
+            exists = var:original_recipient
+            var:spell_recipient = {
+                army_owner = scope:caster.var:original_recipient
+                army_owner = { wc_ai_army_owner_trigger = { TYPE = scope:caster.var:current_target_type } }
+                wc_ai_valid_spell_army_trigger = { SPELL = scope:caster.var:current_spell_name }
+                wc_ai_army_task_trigger = yes
+                NOT = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+            }
+            trigger_if = {
+                limit = { var:current_spell_name = flag:create_portal }
+                exists = var:create_portal_destination
+                var:create_portal_destination = { wc_ai_portal_landing_trigger = yes }
+                var:spell_recipient = {
+                    is_army_in_siege = no
+                    wc_ai_portal_distance_trigger = { DEST = scope:caster.var:create_portal_destination }
+                    army_size > scope:caster.var:create_portal_destination.title_province.wc_ai_portal_landing_deficit
+                }
+            }
+            trigger_else = { always = yes }
+        }
+        trigger_else_if = {
+            limit = { var:current_spell_name = flag:create_portal var:current_spell_rank = 2 }
+            exists = var:create_portal_destination
+            any_in_list = { variable = spell_targets_list }
+            NOT = {
+                any_in_list = {
+                    variable = spell_targets_list
+                    NOT = { wc_portal_passenger_trigger = { DEST = scope:caster.var:create_portal_destination } }
+                }
+            }
+        }
+        trigger_else_if = {
+            # Mandatory realm and portal routes are validated by can_cast_selected_spell_trigger.
+            limit = { OR = { var:current_spell_name = flag:blessed_bastion var:current_spell_name = flag:create_portal } }
+            always = yes
+        }
+        trigger_else_if = {
+            limit = { var:current_target_type = flag:character }
+            exists = var:spell_recipient
+            var:spell_recipient = { wc_ai_final_character_trigger = yes }
+        }
+        trigger_else_if = {
+            limit = { var:current_target_type = flag:character_list }
+            any_in_list = { variable = spell_targets_list }
+            NOT = { any_in_list = { variable = spell_targets_list wc_ai_final_character_trigger = no } }
+        }
+        trigger_else = {
+            exists = scope:wc_ai_territory_side
+            exists = var:original_recipient
+            var:original_recipient = {
+                wc_ai_territory_owner_trigger = yes
+                save_temporary_scope_as = wc_ai_title_owner
+            }
+            in_diplomatic_range_trigger = { target = scope:wc_ai_title_owner }
+            trigger_if = {
+                limit = { var:current_target_type = flag:title }
+                exists = var:spell_recipient
+                var:spell_recipient = { wc_ai_title_task_trigger = yes }
+            }
+            trigger_else = {
+                var:current_target_type = flag:title_list
+                any_in_list = { variable = spell_targets_list }
+                NOT = {
+                    any_in_list = {
+                        variable = spell_targets_list
+                        save_temporary_scope_as = wc_ai_final_title
+                        OR = {
+                            wc_ai_title_task_trigger = no
+                            scope:caster = {
+                                NOT = {
+                                    satisfy_spell_triggers = { SPELL = var:current_spell_name TARGET = scope:wc_ai_final_title }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    trigger_else = { always = yes }
 }
 
 wc_ai_portal_person_trigger = {

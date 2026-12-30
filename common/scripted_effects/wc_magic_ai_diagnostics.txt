@@ -69,6 +69,70 @@ wc_ai_trace_rejected_effect = {
     else = { wc_ai_trace_record_effect = { RESULT = p_state } }
 }
 
+# Opt-in only. Snapshot AI households, including holders outside the registry.
+# Reset the headcounts each month. Order outcomes accumulate across pulses.
+wc_ai_trace_court_snapshot_effect = {
+    set_global_variable = { name = wc_ai_court_filled value = 0 }
+    set_global_variable = { name = wc_ai_court_knows value = 0 }
+    set_global_variable = { name = wc_ai_court_cast value = 0 }
+    set_global_variable = { name = wc_ai_court_bolster value = 0 }
+    set_global_variable = { name = wc_ai_court_manage value = 0 }
+    set_global_variable = { name = wc_ai_court_idle value = 0 }
+    set_global_variable = { name = wc_ai_court_ready value = 0 }
+    set_global_variable = { name = wc_ai_court_order_ready value = 0 }
+    every_ruler = {
+        limit = { is_ai = yes exists = court_position:court_caster_court_position }
+        change_global_variable = { name = wc_ai_court_filled add = 1 }
+        court_position:court_caster_court_position = {
+            if = {
+                limit = { var:wc_court_caster_task ?= flag:cast_spells }
+                change_global_variable = { name = wc_ai_court_cast add = 1 }
+            }
+            else_if = {
+                limit = { var:wc_court_caster_task ?= flag:bolster_conductivity }
+                change_global_variable = { name = wc_ai_court_bolster add = 1 }
+            }
+            else_if = {
+                limit = { var:wc_court_caster_task ?= flag:manage_mana }
+                change_global_variable = { name = wc_ai_court_manage add = 1 }
+            }
+            else = { change_global_variable = { name = wc_ai_court_idle add = 1 } }
+            if = {
+                limit = { wc_court_caster_knows_spells_trigger = yes }
+                change_global_variable = { name = wc_ai_court_knows add = 1 }
+            }
+            if = {
+                limit = {
+                    is_target_in_global_variable_list = { name = wc_spellcasters target = this }
+                    wc_ai_mage_ready_trigger = yes
+                }
+                change_global_variable = { name = wc_ai_court_ready add = 1 }
+                if = {
+                    limit = { wc_ai_has_spell_order_trigger = yes }
+                    change_global_variable = { name = wc_ai_court_order_ready add = 1 }
+                }
+            }
+        }
+    }
+    save_scope_value_as = { name = wc_trace_court_filled value = global_var:wc_ai_court_filled }
+    save_scope_value_as = { name = wc_trace_court_knows value = global_var:wc_ai_court_knows }
+    save_scope_value_as = { name = wc_trace_court_cast value = global_var:wc_ai_court_cast }
+    save_scope_value_as = { name = wc_trace_court_bolster value = global_var:wc_ai_court_bolster }
+    save_scope_value_as = { name = wc_trace_court_manage value = global_var:wc_ai_court_manage }
+    save_scope_value_as = { name = wc_trace_court_idle value = global_var:wc_ai_court_idle }
+    save_scope_value_as = { name = wc_trace_court_ready value = global_var:wc_ai_court_ready }
+    save_scope_value_as = { name = wc_trace_court_order_ready value = global_var:wc_ai_court_order_ready }
+}
+
+wc_ai_count_court_effect = {
+    if = {
+        limit = { has_global_variable = wc_ai_court_$KEY$ }
+        change_global_variable = { name = wc_ai_court_$KEY$ add = 1 }
+    }
+    else = { set_global_variable = { name = wc_ai_court_$KEY$ value = 1 } }
+    debug_log = "WCAI court $KEY$"
+}
+
 # One flag per active spell on the actual caster. The same spell cannot be
 # started twice concurrently. Consume the pending token before any nested cast.
 wc_ai_trace_start_effect = {
@@ -80,6 +144,12 @@ wc_ai_trace_start_effect = {
             debug_log = "WCAI overlap $SPELL$"
         }
         add_to_variable_list = { name = wc_ai_trace_casts target = flag:$SPELL$ }
+        # Remember the original mode even if the client or task changes mid-cast.
+        if = {
+            limit = { var:$SPELL$_cast_mode ?= flag:ai_order }
+            add_to_variable_list = { name = wc_ai_trace_orders target = flag:$SPELL$ }
+            wc_ai_count_court_effect = { KEY = start }
+        }
         debug_log = "WCAI S $SPELL$"
     }
 }
@@ -96,6 +166,11 @@ wc_ai_trace_end_effect = {
     if = {
         limit = { is_target_in_variable_list = { name = wc_ai_trace_casts target = flag:$SPELL$ } }
         remove_list_variable = { name = wc_ai_trace_casts target = flag:$SPELL$ }
+        if = {
+            limit = { is_target_in_variable_list = { name = wc_ai_trace_orders target = flag:$SPELL$ } }
+            remove_list_variable = { name = wc_ai_trace_orders target = flag:$SPELL$ }
+            if = { limit = { wc_ai_tracing_trigger = yes } wc_ai_count_court_effect = { KEY = $RESULT$ } }
+        }
         if = {
             limit = { wc_ai_tracing_trigger = yes }
             if = { limit = { flag:$RESULT$ = flag:finish }
@@ -116,8 +191,18 @@ wc_ai_trace_end_effect = {
 wc_ai_trace_death_effect = {
     if = {
         limit = { wc_ai_tracing_trigger = yes }
+        # Death bypasses normal cancellation. Count each outstanding order once.
+        if = {
+            limit = { has_variable_list = wc_ai_trace_orders }
+            every_in_list = {
+                variable = wc_ai_trace_orders
+                wc_ai_count_court_effect = { KEY = cancel }
+                wc_ai_count_court_effect = { KEY = death }
+            }
+        }
         wc_ai_trace_record_effect = { RESULT = death }
     }
+    clear_variable_list = wc_ai_trace_orders
     clear_variable_list = wc_ai_trace_casts
     remove_variable = wc_ai_trace_pending
 }
@@ -128,4 +213,100 @@ wc_ai_trace_queue_effect = {
         set_global_variable = { name = wc_ai_trace_queued value = 0 }
     }
     change_global_variable = { name = wc_ai_trace_queued add = 1 }
+}
+
+# Only called under wc_ai_trace_heal (ordinary AI + normal tracing).
+# Count searches, rejected candidates and alternate rank probes separately.
+wc_ai_count_heal_effect = {
+    if = {
+        limit = { has_global_variable = wc_ai_heal_$REASON$ }
+        change_global_variable = { name = wc_ai_heal_$REASON$ add = 1 }
+    }
+    else = { set_global_variable = { name = wc_ai_heal_$REASON$ value = 1 } }
+    debug_log = "WCAI heal $REASON$"
+}
+
+wc_ai_trace_patient_unavailable_effect = {
+    if = { limit = { has_trait = ice_block } wc_ai_count_heal_effect = { REASON = ice_block } }
+    else_if = {
+        limit = { target_has_max_stacks_trigger = { SPELL = scope:caster.var:current_spell_name } }
+        if = {
+            limit = { spell_is_dispel_type_trigger = { SPELL = scope:caster.var:current_spell_name } }
+            wc_ai_count_heal_effect = { REASON = dispel_cooldown }
+        }
+        else = { wc_ai_count_heal_effect = { REASON = stack_limit } }
+    }
+    else_if = { limit = { wc_ai_heal_conflict_trigger = yes } wc_ai_count_heal_effect = { REASON = competing_heal } }
+    else = { wc_ai_count_heal_effect = { REASON = unavailable } }
+}
+
+# High-volume per-candidate trace. In addition to wc_ai_trace_enabled set
+# effect set_global_variable = wc_ai_trace_candidates
+# Keep these tags separate from wc_trace_source (cast mode) and wc_trace_record.
+wc_ai_trace_candidate_effect = {
+    save_scope_as = wc_pool_target
+    save_scope_value_as = { name = wc_pool_result value = flag:$RESULT$ }
+    if = {
+        limit = { scope:wc_pool_result = flag:ranked }
+        if = {
+            limit = { exists = scope:wc_ai_pick_count }
+            save_scope_value_as = { name = wc_pool_score value = scope:wc_ai_candidate_s }
+            save_scope_value_as = { name = wc_pool_utility value = scope:wc_ai_candidate_u }
+            if = {
+                limit = { scope:wc_pool_score < wc_ai_character_score_threshold }
+                save_scope_value_as = { name = wc_pool_result value = flag:below_threshold }
+            }
+        }
+        else = {
+            save_scope_value_as = { name = wc_pool_score value = ai_spell_target_character_modifier_value }
+            if = {
+                limit = { scope:wc_pool_score < -25 }
+                save_scope_value_as = { name = wc_pool_result value = flag:below_threshold }
+            }
+        }
+    }
+    if = {
+        limit = { OR = { scope:wc_pool_result = flag:no_motive exists = scope:wc_pool_score } }
+        if = {
+            limit = { exists = scope:wc_ai_pick_count }
+            save_scope_value_as = { name = wc_pool_m value = scope:wc_ai_candidate_m }
+        }
+        else = { save_scope_value_as = { name = wc_pool_m value = wc_ai_spell_motive_value } }
+        save_temporary_scope_as = wc_motive_candidate
+        if = {
+            limit = { scope:wc_pool_m > 0 is_alive = yes wc_ai_spell_hostile_to_candidate_trigger = yes }
+            if = { limit = { is_at_war_with = scope:initiator } save_scope_value_as = { name = wc_pool_war value = 1 } }
+            if = { limit = { wc_ai_motive_personal_trigger = yes } save_scope_value_as = { name = wc_pool_personal value = 1 } }
+            if = { limit = { wc_ai_motive_feud_trigger = yes } save_scope_value_as = { name = wc_pool_feud value = 1 } }
+            if = { limit = { wc_ai_motive_revenge_trigger = yes } save_scope_value_as = { name = wc_pool_revenge value = 1 } }
+            if = { limit = { wc_ai_motive_fanaticism_trigger = yes } save_scope_value_as = { name = wc_pool_fanaticism value = 1 } }
+        }
+        else_if = {
+            limit = { scope:wc_pool_m > 0 is_alive = yes wc_ai_spell_helpful_to_candidate_trigger = yes }
+            if = { limit = { wc_ai_motive_close_aid_trigger = yes } save_scope_value_as = { name = wc_pool_close value = 1 } }
+            if = { limit = { this != scope:initiator wc_ai_motive_service_aid_trigger = yes } save_scope_value_as = { name = wc_pool_service value = 1 } }
+            if = { limit = { scope:wc_pool_m = wc_ai_motive_military_aid } save_scope_value_as = { name = wc_pool_military_aid value = 1 } }
+            if = { limit = { scope:wc_pool_m = wc_ai_motive_charitable_aid } save_scope_value_as = { name = wc_pool_charitable_aid value = 1 } }
+        }
+        else_if = {
+            limit = { scope:wc_pool_m > 0 }
+            save_scope_value_as = { name = wc_pool_task value = 1 }
+        }
+    }
+    debug_log_scopes = yes
+    clear_saved_scope = wc_pool_target
+    clear_saved_scope = wc_pool_result
+    clear_saved_scope = wc_pool_score
+    clear_saved_scope = wc_pool_utility
+    clear_saved_scope = wc_pool_m
+    clear_saved_scope = wc_pool_war
+    clear_saved_scope = wc_pool_personal
+    clear_saved_scope = wc_pool_feud
+    clear_saved_scope = wc_pool_revenge
+    clear_saved_scope = wc_pool_fanaticism
+    clear_saved_scope = wc_pool_close
+    clear_saved_scope = wc_pool_service
+    clear_saved_scope = wc_pool_military_aid
+    clear_saved_scope = wc_pool_charitable_aid
+    clear_saved_scope = wc_pool_task
 }
