@@ -1760,6 +1760,171 @@ wc_ai_rank_character_effect = {
     }
 }
 
+# Caster scope. Keep a second best pick for learned, affordable alternatives.
+# Rank I is known from the normal spell pool. II and III are independent.
+wc_ai_try_patient_rank_effect = {
+    if = {
+        limit = {
+            NOT = { exists = scope:wc_ai_patient_scored }
+            NOT = { scope:wc_ai_heal_rank = $RANK$ }
+            wc_healing_rank_allows_target_trigger = {
+                SPELL = var:current_spell_name RANK_VALUE = $RANK$ TARGET = scope:wc_ai_patient
+            }
+        }
+        if = {
+            limit = {
+                OR = {
+                    $RANK$ = 1
+                    AND = { $RANK$ = 2 any_in_list = { variable = known_rank_2_spells this = scope:spell_being_ranked } }
+                    AND = { $RANK$ = 3 any_in_list = { variable = known_rank_3_spells this = scope:spell_being_ranked } }
+                }
+            }
+            # Urgency and school discounts both read the actual rank on the caster.
+            set_variable = { name = current_spell_rank value = $RANK$ }
+            execute_scoped_spell_effect = { SPELL = var:current_spell_name EFFECT = set_spell_mana_cost_variable_effect }
+            if = {
+                limit = { has_sufficient_mana_trigger = yes }
+                save_temporary_scope_as = wc_ai_patient_scored
+                scope:wc_ai_patient = { wc_ai_score_character_effect = yes }
+            }
+            else_if = {
+                limit = { exists = scope:wc_ai_trace_heal }
+                wc_ai_count_heal_effect = { REASON = rank_mana }
+            }
+            set_variable = { name = current_spell_rank value = scope:wc_ai_heal_rank }
+            set_variable = { name = current_spell_mana_cost value = scope:wc_ai_heal_cost }
+        }
+        else_if = {
+            limit = { exists = scope:wc_ai_trace_heal }
+            wc_ai_count_heal_effect = { REASON = rank_unknown }
+        }
+    }
+}
+
+# Candidate scope. Availability, including competing heals, was checked once.
+wc_ai_score_patient_effect = {
+    save_temporary_scope_as = wc_ai_patient
+    if = {
+        limit = {
+            scope:caster = {
+                wc_healing_rank_allows_target_trigger = {
+                    SPELL = var:current_spell_name RANK_VALUE = var:current_spell_rank TARGET = scope:wc_ai_patient
+                }
+            }
+        }
+        wc_ai_score_character_effect = yes
+    }
+    else_if = {
+        limit = { NOT = { exists = scope:wc_ai_pick_1 } }
+        scope:caster = {
+            if = {
+                limit = { exists = scope:wc_ai_trace_heal }
+                wc_ai_count_heal_effect = { REASON = rank_mismatch }
+            }
+            wc_ai_try_patient_rank_effect = { RANK = 1 }
+            wc_ai_try_patient_rank_effect = { RANK = 2 }
+            wc_ai_try_patient_rank_effect = { RANK = 3 }
+            clear_saved_scope = wc_ai_patient_scored
+        }
+    }
+    clear_saved_scope = wc_ai_patient
+}
+
+# Search outside the recommendations only if the original rank still has no pick.
+wc_ai_offer_extra_patient_effect = {
+    if = {
+        limit = {
+            NOT = { is_in_list = wc_ai_seen_candidates }
+            wc_ai_possible_ailment_trigger = yes
+        }
+        add_to_temporary_list = wc_ai_seen_candidates
+        save_temporary_scope_as = wc_ai_extra_patient
+        if = {
+            limit = {
+                scope:caster = {
+                    satisfy_spell_triggers_character = { SPELL = var:current_spell_name TARGET = scope:wc_ai_extra_patient }
+                }
+            }
+            wc_ai_filter_spell_candidate_effect = yes
+        }
+        clear_saved_scope = wc_ai_extra_patient
+    }
+}
+
+wc_ai_finish_patient_search_effect = {
+    if = {
+        limit = { NOT = { exists = scope:wc_ai_pick_1 } }
+        if = {
+            limit = { exists = scope:wc_ai_trace_pool }
+            save_scope_value_as = { name = wc_pool_source value = flag:wc_src_patient }
+        }
+        every_spouse = { wc_ai_offer_extra_patient_effect = yes }
+        if = {
+            limit = { this != scope:initiator }
+            scope:initiator = { every_spouse = { wc_ai_offer_extra_patient_effect = yes } }
+        }
+        employer ?= { every_courtier = { wc_ai_offer_extra_patient_effect = yes } }
+
+        # Only the four ranked heals. The caster supplied the ordinary
+        # recommendations, but the initiator owns the court and alliances.
+        if = {
+            limit = {
+                exists = scope:wc_ai_heal_rank
+                NOT = { exists = scope:wc_ai_pick_1 }
+                scope:initiator = { is_ruler = yes }
+            }
+            scope:initiator = {
+                if = {
+                    limit = { NOT = { scope:caster.employer ?= this } }
+                    every_courtier = { wc_ai_offer_extra_patient_effect = yes }
+                }
+                every_knight = { wc_ai_offer_extra_patient_effect = yes }
+                # Personal recommendations already include direct vassals and war allies.
+                if = {
+                    limit = { this != scope:caster }
+                    every_vassal = {
+                        limit = { is_commanding_army = yes }
+                        wc_ai_offer_extra_patient_effect = yes
+                    }
+                    if = {
+                        limit = { is_at_war = yes }
+                        every_war_ally = {
+                            limit = { has_trait_with_flag = injury }
+                            wc_ai_offer_extra_patient_effect = yes
+                        }
+                    }
+                }
+                every_ally = {
+                    limit = { has_trait_with_flag = injury }
+                    wc_ai_offer_extra_patient_effect = yes
+                }
+            }
+        }
+        if = {
+            limit = { exists = scope:wc_ai_pick_1 exists = scope:wc_ai_trace_heal }
+            wc_ai_count_heal_effect = { REASON = extra_pick }
+        }
+    }
+    if = {
+        limit = { NOT = { exists = scope:wc_ai_pick_1 } exists = scope:wc_ai_pick_heal }
+        scope:wc_ai_pick_heal = { save_temporary_scope_as = wc_ai_pick_1 }
+        set_variable = { name = current_spell_rank value = scope:wc_ai_alt_rank }
+        set_spell_target_type_effect = yes
+        if = {
+            limit = { exists = scope:wc_ai_trace_heal }
+            wc_ai_trace_selection_effect = yes
+            wc_ai_count_heal_effect = { REASON = rank_switched }
+        }
+    }
+    clear_saved_scope = wc_ai_heal_rank
+    clear_saved_scope = wc_ai_heal_cost
+    clear_saved_scope = wc_ai_alt_rank
+    clear_saved_scope = wc_ai_pick_heal
+    clear_saved_scope = wc_ai_score_heal
+    clear_saved_scope = wc_ai_utility_heal
+    clear_saved_scope = wc_ai_patient_search
+}
+
 wc_ai_score_character_effect = {
     save_temporary_scope_value_as = { name = wc_ai_candidate_m value = wc_ai_spell_motive_value }
     if = {
@@ -1768,16 +1933,45 @@ wc_ai_score_character_effect = {
         save_temporary_scope_value_as = { name = wc_ai_candidate_s value = wc_ai_character_score_value }
         if = {
             limit = { scope:wc_ai_candidate_s >= wc_ai_character_score_threshold }
-            wc_ai_rank_character_effect = yes
+            if = {
+                limit = { exists = scope:wc_ai_patient_scored }
+                if = {
+                    limit = { wc_ai_better_character_pick_trigger = { SLOT = heal } }
+                    wc_ai_store_character_pick_effect = { SLOT = heal }
+                    save_temporary_scope_value_as = { name = wc_ai_alt_rank value = scope:caster.var:current_spell_rank }
+                }
+            }
+            else = { wc_ai_rank_character_effect = yes }
+        }
+        else_if = {
+            limit = { exists = scope:wc_ai_trace_heal }
+            if = { limit = { wc_ai_repeat_penalty_trigger = yes } wc_ai_count_heal_effect = { REASON = repeat } }
+            else_if = { limit = { wc_ai_spell_competition_penalty > 0 } wc_ai_count_heal_effect = { REASON = competition } }
+            else = { wc_ai_count_heal_effect = { REASON = below_threshold } }
         }
         if = {
             limit = { exists = scope:wc_ai_trace_pool }
             wc_ai_trace_candidate_effect = { RESULT = ranked }
         }
     }
-    else_if = {
-        limit = { exists = scope:wc_ai_trace_pool }
-        wc_ai_trace_candidate_effect = { RESULT = no_motive }
+    else = {
+        if = {
+            limit = { exists = scope:wc_ai_trace_heal }
+            if = {
+                limit = { scope:caster.var:current_spell_name = flag:soothing_waters }
+                if = {
+                    limit = { has_character_modifier = wc_soothing_waters_modifier }
+                    wc_ai_count_heal_effect = { REASON = already_active }
+                }
+                else_if = {
+                    limit = { wc_ai_soothing_waters_bonus = 0 }
+                    wc_ai_count_heal_effect = { REASON = no_need }
+                }
+                else = { wc_ai_count_heal_effect = { REASON = no_motive } }
+            }
+            else = { wc_ai_count_heal_effect = { REASON = no_motive } }
+        }
+        if = { limit = { exists = scope:wc_ai_trace_pool } wc_ai_trace_candidate_effect = { RESULT = no_motive } }
     }
 }
 
@@ -1808,8 +2002,13 @@ wc_ai_apply_character_picks_effect = {
 # All paths below run after the selected spell's own recommendations.
 # Filter once before ranking, including for spells that take several people.
 wc_ai_filter_spell_candidate_effect = {
+    if = { limit = { exists = scope:wc_ai_trace_heal } save_temporary_scope_as = wc_ai_had_patient }
     if = {
         limit = { wc_ai_spell_candidate_available_trigger = no }
+        if = {
+            limit = { exists = scope:wc_ai_trace_heal }
+            wc_ai_trace_patient_unavailable_effect = yes
+        }
         if = {
             limit = { exists = scope:wc_ai_trace_pool }
             wc_ai_trace_candidate_effect = { RESULT = unavailable }
@@ -1819,7 +2018,8 @@ wc_ai_filter_spell_candidate_effect = {
         limit = { exists = scope:wc_ai_pick_count }
         if = {
             limit = { scope:initiator ?= { is_alive = yes } }
-            wc_ai_score_character_effect = yes
+            if = { limit = { exists = scope:wc_ai_heal_rank } wc_ai_score_patient_effect = yes }
+            else = { wc_ai_score_character_effect = yes }
         }
     }
     else_if = {
@@ -1862,6 +2062,10 @@ wc_ai_collect_spell_candidates_effect = {
         }
     }
     if = {
+        limit = { exists = scope:wc_ai_patient_search }
+        wc_ai_finish_patient_search_effect = yes
+    }
+    else_if = {
         limit = {
             exists = scope:wc_ai_territory_side
             wc_automated_spell_trigger = yes
@@ -1889,6 +2093,19 @@ wc_ai_collect_spell_candidates_effect = {
             NOT = { spell_target_is_only_self_trigger = { SPELL = var:current_spell_name } }
         }
         scope:initiator = { wc_ai_collect_hostile_links_effect = yes }
+    }
+    if = {
+        limit = { exists = scope:wc_ai_trace_heal }
+        if = {
+            limit = { NOT = { exists = scope:wc_ai_pick_1 } }
+            wc_ai_count_heal_effect = { REASON = no_pick }
+            if = {
+                limit = { NOT = { exists = scope:wc_ai_had_patient } }
+                wc_ai_count_heal_effect = { REASON = empty_pool }
+            }
+        }
+        clear_saved_scope = wc_ai_had_patient
+        clear_saved_scope = wc_ai_trace_heal
     }
     if = {
         limit = { exists = scope:wc_ai_trace_pool }
@@ -1958,7 +2175,38 @@ wc_ai_select_non_army_target_effect = {
         }
     }
 
-    set_variable = eligible_only 
+    set_variable = eligible_only
+
+    # Only ordinary AI casts may change rank or extend the patient pool.
+    if = {
+        limit = {
+            var:current_target_type = flag:character
+            OR = {
+                wc_selected_spell_is_ranked_heal_trigger = yes
+                var:current_spell_name = flag:cauterize_wound
+                var:current_spell_name = flag:invigorate
+                var:current_spell_name = flag:soothing_waters
+            }
+            scope:wc_ai_candidates_for ?= this
+            wc_automated_spell_trigger = yes
+            wc_ai_special_spell_mode_trigger = no
+            scope:initiator ?= { is_alive = yes }
+        }
+        if = {
+            limit = { wc_ai_tracing_trigger = yes }
+            save_temporary_scope_as = wc_ai_trace_heal
+            wc_ai_count_heal_effect = { REASON = searches }
+        }
+        if = {
+            limit = { NOT = { var:current_spell_name = flag:soothing_waters } }
+            save_temporary_scope_as = wc_ai_patient_search
+            if = {
+                limit = { wc_selected_spell_is_ranked_heal_trigger = yes }
+                save_temporary_scope_value_as = { name = wc_ai_heal_rank value = var:current_spell_rank }
+                save_temporary_scope_value_as = { name = wc_ai_heal_cost value = var:current_spell_mana_cost }
+            }
+        }
+    }
 
     if = {
         limit = {
@@ -1986,6 +2234,10 @@ wc_ai_select_non_army_target_effect = {
             OR = { var:current_spell_name = flag:mania var:current_spell_name = flag:judgement }
         }
         wc_ai_collect_mania_judgement_targets_effect = yes
+    }
+    else_if = {
+        limit = { exists = scope:wc_ai_heal_rank }
+        get_recommended_targets_list = { CANDIDATE = wc_ai_possible_patient_trigger }
     }
     else = { get_recommended_targets_list = { CANDIDATE = satisfy_spell_in_class_triggers_character_gui } }
     get_targets_amount_effect = yes
